@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="vi">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description"
+        content="Image Frame Detector - Phát hiện và trích xuất toạ độ các khung hình chữ nhật trong ảnh sử dụng thuật toán xử lý ảnh tiên tiến">
+    <title>Image Frame Detector - Phát hiện khung hình</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap"
+        rel="stylesheet">
+    <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+    <div class="bg-gradient"></div>
+    <div class="bg-particles" id="particles"></div>
+
+    <div class="app-container">
+        <!-- Header -->
+        <header class="app-header">
+            <div class="logo-section">
+                <div class="logo-icon">
+                    <svg width="32" height="32" viewBox="0 0 32 32" fill="none">
+                        <rect x="2" y="2" width="28" height="28" rx="6" stroke="url(#logoGrad)" stroke-width="2.5" />
+                        <rect x="7" y="7" width="8" height="8" rx="2" fill="url(#logoGrad)" opacity="0.8" />
+                        <rect x="17" y="7" width="8" height="8" rx="2" fill="url(#logoGrad)" opacity="0.6" />
+                        <rect x="7" y="17" width="8" height="8" rx="2" fill="url(#logoGrad)" opacity="0.4" />
+                        <rect x="17" y="17" width="8" height="8" rx="2" fill="url(#logoGrad)" opacity="0.9" />
+                        <defs>
+                            <linearGradient id="logoGrad" x1="0" y1="0" x2="32" y2="32">
+                                <stop offset="0%" stop-color="#6366f1" />
+                                <stop offset="100%" stop-color="#a855f7" />
+                            </linearGradient>
+                        </defs>
+                    </svg>
+                </div>
+                <div>
+                    <h1>Frame Detector</h1>
+                    <p class="subtitle">Phát hiện & trích xuất toạ độ khung hình</p>
+                </div>
+            </div>
+            <div class="header-badge">
+                <span class="badge-dot"></span>
+                <span>Computer Vision</span>
+            </div>
+        </header>
+
+        <!-- Main Content -->
+        <main class="main-content">
+            <!-- Upload Section -->
+            <section class="upload-section" id="uploadSection">
+                <div class="drop-zone" id="dropZone">
+                    <div class="drop-zone-content">
+                        <div class="upload-icon">
+                            <svg width="64" height="64" viewBox="0 0 64 64" fill="none">
+                                <circle cx="32" cy="32" r="30" stroke="url(#uploadGrad)" stroke-width="2"
+                                    stroke-dasharray="6 4" />
+                                <path d="M32 20V44M32 20L22 30M32 20L42 30" stroke="url(#uploadGrad)" stroke-width="2.5"
+                                    stroke-linecap="round" stroke-linejoin="round" />
+                                <defs>
+                                    <linearGradient id="uploadGrad" x1="0" y1="0" x2="64" y2="64">
+                                        <stop offset="0%" stop-color="#6366f1" />
+                                        <stop offset="100%" stop-color="#a855f7" />
+                                    </linearGradient>
+                                </defs>
+                            </svg>
+                        </div>
+                        <h2>Kéo thả ảnh vào đây</h2>
+                        <p>hoặc click để chọn file</p>
+                        <div class="supported-formats">
+                            <span>PNG</span>
+                            <span>JPG</span>
+                            <span>JPEG</span>
+                            <span>WEBP</span>
+                            <span>BMP</span>
+                        </div>
+                    </div>
+                    <input type="file" id="fileInput" accept="image/*" hidden>
+                </div>
+            </section>
+
+            <!-- Processing Section (hidden initially) -->
+            <section class="processing-section hidden" id="processingSection">
+                <!-- Controls Panel -->
+                <div class="controls-panel glass-card">
+                    <div class="controls-header">
+                        <h3>⚙️ Tham số phát hiện</h3>
+                        <button class="btn-reset" id="btnNewImage" title="Chọn ảnh mới">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
+                                <path d="M21 3v5h-5" />
+                                <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
+                                <path d="M8 16H3v5" />
+                            </svg>
+                            Ảnh mới
+                        </button>
+                    </div>
+
+                    <div class="controls-grid">
+                        <div class="control-group">
+                            <label for="detectionMode">
+                                Chế độ phát hiện
+                            </label>
+                            <select id="detectionMode" class="control-select">
+                                <option value="auto">🔄 Tự động (Auto)</option>
+                                <option value="light">☀️ Khung sáng (Light frames)</option>
+                                <option value="dark">🌙 Khung tối (Dark frames)</option>
+                                <option value="edge">🔲 Phát hiện cạnh (Edge detection)</option>
+                            </select>
+                            <div class="control-hint">Tự động: phân tích ảnh để chọn chế độ tốt nhất</div>
+                        </div>
+
+                        <div class="control-group">
+                            <label for="threshold">
+                                Ngưỡng sáng (Brightness Threshold)
+                                <span class="control-value" id="thresholdValue">220</span>
+                            </label>
+                            <input type="range" id="threshold" min="150" max="255" value="220" step="1">
+                            <div class="control-hint">Giá trị pixel tối thiểu để coi là "vùng sáng/trắng"</div>
+                        </div>
+
+                        <div class="control-group">
+                            <label for="minArea">
+                                Diện tích tối thiểu (% ảnh)
+                                <span class="control-value" id="minAreaValue">2.0</span>
+                            </label>
+                            <input type="range" id="minArea" min="0.1" max="20" value="2.0" step="0.1">
+                            <div class="control-hint">Bỏ qua các vùng nhỏ hơn % diện tích ảnh này</div>
+                        </div>
+
+                        <div class="control-group">
+                            <label for="mergeDistance">
+                                Khoảng cách gộp (px)
+                                <span class="control-value" id="mergeDistanceValue">5</span>
+                            </label>
+                            <input type="range" id="mergeDistance" min="0" max="100" value="5" step="1">
+                            <div class="control-hint">Gộp các khung gần nhau trong khoảng cách này</div>
+                        </div>
+
+                        <div class="control-group">
+                            <label for="padding">
+                                Padding khung (px)
+                                <span class="control-value" id="paddingValue">6</span>
+                            </label>
+                            <input type="range" id="padding" min="0" max="20" value="6" step="1">
+                            <div class="control-hint">Thêm/bớt padding cho các khung phát hiện được</div>
+                        </div>
+                    </div>
+
+                    <button class="btn-detect" id="btnDetect">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                            stroke-width="2">
+                            <circle cx="11" cy="11" r="8" />
+                            <path d="M21 21l-4.35-4.35" />
+                        </svg>
+                        Phát hiện khung
+                    </button>
+                </div>
+
+                <!-- Canvas Area -->
+                <div class="canvas-area">
+                    <div class="canvas-tabs">
+                        <button class="tab-btn active" data-tab="result">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2">
+                                <rect x="3" y="3" width="18" height="18" rx="2" />
+                                <path d="M9 3v18M15 3v18M3 9h18M3 15h18" />
+                            </svg>
+                            Kết quả
+                        </button>
+                        <button class="tab-btn" data-tab="original">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2">
+                                <rect x="3" y="3" width="18" height="18" rx="2" />
+                                <circle cx="8.5" cy="8.5" r="1.5" />
+                                <path d="M21 15l-5-5L5 21" />
+                            </svg>
+                            Ảnh gốc
+                        </button>
+                        <button class="tab-btn" data-tab="binary">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2">
+                                <rect x="3" y="3" width="18" height="18" rx="2" />
+                                <path d="M12 3v18" />
+                            </svg>
+                            Ảnh nhị phân
+                        </button>
+                    </div>
+                    <div class="canvas-wrapper" id="canvasWrapper">
+                        <canvas id="resultCanvas"></canvas>
+                        <canvas id="originalCanvas" class="hidden"></canvas>
+                        <canvas id="binaryCanvas" class="hidden"></canvas>
+                        <div class="canvas-overlay hidden" id="canvasOverlay">
+                            <div class="spinner"></div>
+                            <p>Đang xử lý...</p>
+                        </div>
+                    </div>
+                    <div class="canvas-info" id="canvasInfo">
+                        <span id="imageSize">--</span>
+                        <span id="detectedCount">-- khung</span>
+                    </div>
+                </div>
+
+                <!-- Results Panel -->
+                <div class="results-panel glass-card" id="resultsPanel">
+                    <div class="results-header">
+                        <h3>📐 Toạ độ khung phát hiện</h3>
+                        <div class="results-actions">
+                            <button class="btn-export" id="btnExportJSON" title="Xuất JSON">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                    stroke-width="2">
+                                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                                    <polyline points="7 10 12 15 17 10" />
+                                    <line x1="12" y1="15" x2="12" y2="3" />
+                                </svg>
+                                JSON
+                            </button>
+                            <button class="btn-export" id="btnExportCSV" title="Xuất CSV">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                    stroke-width="2">
+                                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                                    <polyline points="7 10 12 15 17 10" />
+                                    <line x1="12" y1="15" x2="12" y2="3" />
+                                </svg>
+                                CSV
+                            </button>
+                        </div>
+                    </div>
+                    <div class="results-table-wrapper">
+                        <table class="results-table" id="resultsTable">
+                            <thead>
+                                <tr>
+                                    <th>#</th>
+                                    <th>X</th>
+                                    <th>Y</th>
+                                    <th>Width</th>
+                                    <th>Height</th>
+                                    <th>Area (px²)</th>
+                                </tr>
+                            </thead>
+                            <tbody id="resultsBody">
+                                <tr class="empty-row">
+                                    <td colspan="6">Chưa có dữ liệu. Nhấn "Phát hiện khung" để bắt đầu.</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+        </main>
+
+        <!-- Footer -->
+        <footer class="app-footer">
+            <p>Frame Detector &copy; 2026 — Powered by Canvas Image Processing</p>
+        </footer>
+    </div>
+
+    <script src="detector.js"></script>
+    <script src="app.js"></script>
+</body>
+
+</html>
