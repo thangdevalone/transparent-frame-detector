@@ -28,6 +28,9 @@
         // Upload
         dropZone: document.getElementById('dropZone'),
         fileInput: document.getElementById('fileInput'),
+        fileInputSingle: document.getElementById('fileInputSingle'),
+        btnUploadFolder: document.getElementById('btnUploadFolder'),
+        btnUploadSingle: document.getElementById('btnUploadSingle'),
         
         // Controls
         detectionMode: document.getElementById('detectionMode'),
@@ -45,6 +48,9 @@
         btnNewImage: document.getElementById('btnNewImage'),
         btnExportJSON: document.getElementById('btnExportJSON'),
         btnExportCSV: document.getElementById('btnExportCSV'),
+        btnCopyConfig: document.getElementById('btnCopyConfig'),
+        btnExportAllConfigs: document.getElementById('btnExportAllConfigs'),
+        btnCopyAllConfigs: document.getElementById('btnCopyAllConfigs'),
         
         // Canvas
         resultCanvas: document.getElementById('resultCanvas'),
@@ -59,6 +65,8 @@
         
         // Results
         resultsBody: document.getElementById('resultsBody'),
+        batchResultsPanel: document.getElementById('batchResultsPanel'),
+        batchResultsList: document.getElementById('batchResultsList'),
         
         // Background
         particles: document.getElementById('particles')
@@ -70,7 +78,11 @@
     let state = {
         image: null,
         detectionResult: null,
-        activeTab: 'result'
+        activeTab: 'result',
+        batchMode: false,
+        batchResults: [], // Array of {filename, image, result, config}
+        isProcessing: false, // Prevent duplicate processing
+        viewingBatchItem: false // Track if viewing a single item from batch
     };
 
     const detector = new FrameDetector();
@@ -105,9 +117,19 @@
     // Event Binding
     // ==============================
     function bindEvents() {
-        // File upload
-        dom.dropZone.addEventListener('click', () => dom.fileInput.click());
-        dom.fileInput.addEventListener('change', handleFileSelect);
+        // File upload buttons - riêng biệt, không nằm trong drop zone
+        dom.btnUploadFolder.addEventListener('click', function(e) {
+            e.preventDefault();
+            dom.fileInput.click();
+        });
+        
+        dom.btnUploadSingle.addEventListener('click', function(e) {
+            e.preventDefault();
+            dom.fileInputSingle.click();
+        });
+        
+        dom.fileInput.addEventListener('change', handleFolderSelect);
+        dom.fileInputSingle.addEventListener('change', handleFileSelect);
         
         // Drag and drop
         dom.dropZone.addEventListener('dragover', handleDragOver);
@@ -126,9 +148,12 @@
         
         // Buttons
         dom.btnDetect.addEventListener('click', runDetection);
-        dom.btnNewImage.addEventListener('click', resetToUpload);
+        dom.btnNewImage.addEventListener('click', handleNewImageClick);
         dom.btnExportJSON.addEventListener('click', exportJSON);
         dom.btnExportCSV.addEventListener('click', exportCSV);
+        dom.btnCopyConfig.addEventListener('click', copyCurrentConfig);
+        dom.btnExportAllConfigs.addEventListener('click', exportAllConfigs);
+        dom.btnCopyAllConfigs.addEventListener('click', copyAllConfigs);
         
         // Tabs
         document.querySelectorAll('.tab-btn').forEach(btn => {
@@ -153,42 +178,211 @@
         e.preventDefault();
         dom.dropZone.classList.remove('drag-over');
         
-        const files = e.dataTransfer.files;
-        if (files.length > 0 && files[0].type.startsWith('image/')) {
+        const items = e.dataTransfer.items;
+        const files = [];
+        
+        if (items) {
+            for (let i = 0; i < items.length; i++) {
+                const item = items[i];
+                if (item.kind === 'file') {
+                    const file = item.getAsFile();
+                    if (file && file.type.startsWith('image/')) {
+                        files.push(file);
+                    }
+                }
+            }
+        }
+        
+        if (files.length > 1) {
+            loadMultipleImages(files);
+        } else if (files.length === 1) {
             loadImage(files[0]);
+        }
+    }
+
+    function handleFolderSelect(e) {
+        const files = Array.from(e.target.files).filter(f => f.type.startsWith('image/'));
+        e.target.value = ''; // Reset input để có thể chọn lại cùng folder
+        
+        if (files.length > 0) {
+            loadMultipleImages(files);
         }
     }
 
     function handleFileSelect(e) {
         const file = e.target.files[0];
+        e.target.value = ''; // Reset input để có thể chọn lại cùng file
+        
         if (file && file.type.startsWith('image/')) {
             loadImage(file);
         }
     }
 
     function loadImage(file) {
+        if (state.isProcessing) return;
+        
+        state.isProcessing = true;
+        state.batchMode = false;
+        state.viewingBatchItem = false;
         const reader = new FileReader();
         reader.onload = function (e) {
             const img = new Image();
             img.onload = function () {
                 state.image = img;
                 state.detectionResult = null;
-                showProcessingSection();
+                state.batchResults = [];
+                showProcessingSection(false);
                 drawOriginalImage();
-                // Auto-run detection
                 runDetection();
+                updateNewImageButton();
+                state.isProcessing = false;
+            };
+            img.onerror = function() {
+                state.isProcessing = false;
             };
             img.src = e.target.result;
         };
+        reader.onerror = function() {
+            state.isProcessing = false;
+        };
         reader.readAsDataURL(file);
+    }
+
+    function loadMultipleImages(files) {
+        if (state.isProcessing) return;
+        
+        state.isProcessing = true;
+        state.batchMode = true;
+        state.batchResults = [];
+        state.viewingBatchItem = false;
+        showProcessingSection(true);
+        
+        dom.canvasOverlay.classList.remove('hidden');
+        dom.btnDetect.innerHTML = `
+            <div class="spinner" style="width:18px;height:18px;border-width:2px;"></div>
+            Đang xử lý ${files.length} ảnh...
+        `;
+        
+        let processed = 0;
+        files.forEach((file, index) => {
+            const reader = new FileReader();
+            reader.onload = function (e) {
+                const img = new Image();
+                img.onload = function () {
+                    const params = {
+                        threshold: parseInt(dom.threshold.value),
+                        minAreaPercent: parseFloat(dom.minArea.value),
+                        mergeDistance: parseInt(dom.mergeDistance.value),
+                        padding: parseInt(dom.padding.value),
+                        mode: dom.detectionMode.value
+                    };
+                    
+                    const result = detector.detect(img, params);
+                    const config = generateConfig(result.boxes);
+                    
+                    state.batchResults.push({
+                        filename: file.name,
+                        image: img,
+                        result: result,
+                        config: config
+                    });
+                    
+                    processed++;
+                    dom.btnDetect.innerHTML = `
+                        <div class="spinner" style="width:18px;height:18px;border-width:2px;"></div>
+                        Đang xử lý ${processed}/${files.length} ảnh...
+                    `;
+                    
+                    if (processed === files.length) {
+                        finishBatchProcessing();
+                    }
+                };
+                img.onerror = function() {
+                    processed++;
+                    if (processed === files.length) {
+                        finishBatchProcessing();
+                    }
+                };
+                img.src = e.target.result;
+            };
+            reader.onerror = function() {
+                processed++;
+                if (processed === files.length) {
+                    finishBatchProcessing();
+                }
+            };
+            reader.readAsDataURL(file);
+        });
+    }
+
+    function finishBatchProcessing() {
+        state.isProcessing = false;
+        dom.canvasOverlay.classList.add('hidden');
+        dom.btnDetect.innerHTML = `
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="11" cy="11" r="8"/>
+                <path d="M21 21l-4.35-4.35"/>
+            </svg>
+            Phát hiện khung
+        `;
+        
+        updateNewImageButton();
+        displayBatchResults();
     }
 
     // ==============================
     // UI State Management
     // ==============================
-    function showProcessingSection() {
+    function handleNewImageClick() {
+        // If viewing a batch item, go back to batch list
+        if (state.viewingBatchItem && state.batchResults.length > 0) {
+            returnToBatchList();
+        } else {
+            // Otherwise, reset to upload
+            resetToUpload();
+        }
+    }
+    
+    function returnToBatchList() {
+        state.viewingBatchItem = false;
+        
+        // Hide single result panel, show batch panel
+        document.getElementById('resultsPanel').classList.add('hidden');
+        dom.batchResultsPanel.classList.remove('hidden');
+        
+        // Update button text
+        updateNewImageButton();
+        
+        showNotification('📋 Quay lại danh sách batch');
+    }
+    
+    function updateNewImageButton() {
+        const btnText = state.viewingBatchItem && state.batchResults.length > 0 
+            ? '⬅️ Quay lại danh sách' 
+            : 'Ảnh mới';
+        
+        dom.btnNewImage.innerHTML = `
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                ${state.viewingBatchItem && state.batchResults.length > 0 
+                    ? '<path d="M19 12H5M12 19l-7-7 7-7"/>' 
+                    : '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>'}
+            </svg>
+            ${btnText}
+        `;
+    }
+    
+    function showProcessingSection(batchMode = false) {
         dom.uploadSection.classList.add('hidden');
         dom.processingSection.classList.remove('hidden');
+        
+        if (batchMode) {
+            dom.batchResultsPanel.classList.remove('hidden');
+            document.getElementById('resultsPanel').classList.add('hidden');
+        } else {
+            dom.batchResultsPanel.classList.add('hidden');
+            document.getElementById('resultsPanel').classList.remove('hidden');
+        }
     }
 
     function resetToUpload() {
@@ -196,8 +390,14 @@
         dom.processingSection.classList.add('hidden');
         state.image = null;
         state.detectionResult = null;
+        state.batchMode = false;
+        state.batchResults = [];
+        state.isProcessing = false;
+        state.viewingBatchItem = false;
         dom.fileInput.value = '';
+        dom.fileInputSingle.value = '';
         clearResults();
+        updateNewImageButton();
     }
 
     function updateControlValues() {
@@ -344,6 +544,51 @@
     }
 
     // ==============================
+    // Batch Result Thumbnail
+    // ==============================
+    function createThumbnailWithBoxes(image, boxes, maxSize = 300) {
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d');
+        
+        const scale = Math.min(maxSize / image.width, maxSize / image.height);
+        canvas.width = image.width * scale;
+        canvas.height = image.height * scale;
+        
+        // Draw image
+        ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+        
+        // Draw boxes
+        boxes.forEach((box, i) => {
+            const color = BOX_COLORS[i % BOX_COLORS.length];
+            const scaledBox = {
+                x: box.x * scale,
+                y: box.y * scale,
+                width: box.width * scale,
+                height: box.height * scale
+            };
+            
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 2;
+            ctx.strokeRect(scaledBox.x, scaledBox.y, scaledBox.width, scaledBox.height);
+            
+            // Label
+            const label = `#${i + 1}`;
+            ctx.font = 'bold 10px Inter, sans-serif';
+            ctx.fillStyle = color;
+            ctx.globalAlpha = 0.9;
+            const labelW = ctx.measureText(label).width + 8;
+            roundRect(ctx, scaledBox.x, scaledBox.y - 16, labelW, 14, 3);
+            ctx.fill();
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = '#fff';
+            ctx.textBaseline = 'top';
+            ctx.fillText(label, scaledBox.x + 4, scaledBox.y - 14);
+        });
+        
+        return canvas.toDataURL();
+    }
+
+    // ==============================
     // Tab Switching
     // ==============================
     function switchTab(tabName) {
@@ -460,6 +705,201 @@
     // ==============================
     // Export Functions
     // ==============================
+    function generateConfig(boxes) {
+        return {
+            configs: {
+                placeholders: boxes.map(box => ({
+                    x1: box.x,
+                    y1: box.y,
+                    w1: box.width,
+                    h1: box.height
+                }))
+            }
+        };
+    }
+
+    function copyCurrentConfig() {
+        if (!state.detectionResult) return;
+        
+        const config = generateConfig(state.detectionResult.boxes);
+        const configText = JSON.stringify(config, null, 2);
+        
+        navigator.clipboard.writeText(configText).then(() => {
+            showNotification('✅ Config đã được copy vào clipboard!');
+        }).catch(err => {
+            console.error('Copy failed:', err);
+            showNotification('❌ Không thể copy config');
+        });
+    }
+
+    function displayBatchResults() {
+        const html = state.batchResults.map((item, idx) => {
+            const boxCount = item.result.boxes.length;
+            const configPreview = JSON.stringify(item.config, null, 2);
+            const thumbnail = createThumbnailWithBoxes(item.image, item.result.boxes);
+            
+            return `
+                <div class="batch-result-item" style="padding: 15px; margin-bottom: 15px; border: 1px solid rgba(99, 102, 241, 0.2); border-radius: 8px; background: rgba(255, 255, 255, 0.02);">
+                    <div style="display: flex; gap: 15px; margin-bottom: 10px;">
+                        <div style="flex-shrink: 0;">
+                            <img src="${thumbnail}" 
+                                 class="batch-thumbnail" 
+                                 data-index="${idx}"
+                                 style="width: 150px; height: 150px; object-fit: contain; border-radius: 6px; background: rgba(0, 0, 0, 0.2); cursor: pointer; transition: transform 0.2s;"
+                                 title="Click để xem chi tiết"
+                                 onmouseover="this.style.transform='scale(1.05)'"
+                                 onmouseout="this.style.transform='scale(1)'">
+                        </div>
+                        <div style="flex: 1;">
+                            <div style="display: flex; justify-content: space-between; align-items: start; margin-bottom: 10px;">
+                                <div>
+                                    <strong style="color: #6366f1; font-size: 14px;">${item.filename}</strong>
+                                    <div style="margin-top: 5px;">
+                                        <span style="color: #888; font-size: 12px;">
+                                            📐 ${item.result.imageWidth} × ${item.result.imageHeight} px
+                                        </span>
+                                        <span style="margin-left: 10px; padding: 2px 8px; background: rgba(99, 102, 241, 0.1); border-radius: 4px; font-size: 12px; color: #6366f1;">
+                                            ${boxCount} khung
+                                        </span>
+                                    </div>
+                                </div>
+                                <div style="display: flex; gap: 8px;">
+                                    <button class="btn-view-detail" data-index="${idx}" 
+                                            style="padding: 6px 12px; border-radius: 6px; border: 1px solid #a855f7; background: rgba(168, 85, 247, 0.1); color: #a855f7; cursor: pointer; font-size: 12px; white-space: nowrap;">
+                                        👁️ Xem
+                                    </button>
+                                    <button class="btn-copy-single" data-index="${idx}" 
+                                            style="padding: 6px 12px; border-radius: 6px; border: 1px solid #6366f1; background: rgba(99, 102, 241, 0.1); color: #6366f1; cursor: pointer; font-size: 12px; white-space: nowrap;">
+                                        📋 Copy
+                                    </button>
+                                </div>
+                            </div>
+                            <details style="margin-top: 10px;">
+                                <summary style="cursor: pointer; color: #888; font-size: 13px;">📄 Xem config JSON</summary>
+                                <pre style="margin-top: 10px; padding: 10px; background: rgba(0, 0, 0, 0.2); border-radius: 6px; font-size: 11px; overflow-x: auto; max-height: 200px;">${configPreview}</pre>
+                            </details>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }).join('');
+        
+        dom.batchResultsList.innerHTML = html;
+        
+        // Copy config button
+        document.querySelectorAll('.btn-copy-single').forEach(btn => {
+            btn.addEventListener('click', function() {
+                const idx = parseInt(this.dataset.index);
+                const config = state.batchResults[idx].config;
+                const configText = JSON.stringify(config, null, 2);
+                
+                navigator.clipboard.writeText(configText).then(() => {
+                    this.textContent = '✅ Copied!';
+                    setTimeout(() => {
+                        this.textContent = '📋 Copy';
+                    }, 2000);
+                });
+            });
+        });
+        
+        // View detail button + thumbnail click
+        const viewDetailHandlers = document.querySelectorAll('.btn-view-detail, .batch-thumbnail');
+        viewDetailHandlers.forEach(el => {
+            el.addEventListener('click', function() {
+                const idx = parseInt(this.dataset.index);
+                viewBatchItemDetail(idx);
+            });
+        });
+    }
+    
+    function viewBatchItemDetail(index) {
+        const item = state.batchResults[index];
+        if (!item) return;
+        
+        // Mark as viewing batch item
+        state.viewingBatchItem = true;
+        
+        // Switch to single image mode temporarily
+        state.image = item.image;
+        state.detectionResult = item.result;
+        
+        // Hide batch panel, show single result panel
+        dom.batchResultsPanel.classList.add('hidden');
+        document.getElementById('resultsPanel').classList.remove('hidden');
+        
+        // Draw on canvas
+        drawDetectionResults(item.result);
+        updateResultsTable(item.result.boxes);
+        switchTab('result');
+        
+        // Update image size info
+        dom.imageSize.textContent = `${item.result.imageWidth} × ${item.result.imageHeight} px`;
+        
+        // Update button
+        updateNewImageButton();
+        
+        // Show notification
+        showNotification(`📸 Đang xem: ${item.filename}`);
+    }
+
+    function exportAllConfigs() {
+        if (state.batchResults.length === 0) return;
+        
+        const allConfigs = {};
+        state.batchResults.forEach(item => {
+            allConfigs[item.filename] = item.config;
+        });
+        
+        downloadFile(
+            JSON.stringify(allConfigs, null, 2),
+            'all-configs.json',
+            'application/json'
+        );
+    }
+
+    function copyAllConfigs() {
+        if (state.batchResults.length === 0) return;
+        
+        const allConfigs = {};
+        state.batchResults.forEach(item => {
+            allConfigs[item.filename] = item.config;
+        });
+        
+        const configText = JSON.stringify(allConfigs, null, 2);
+        
+        navigator.clipboard.writeText(configText).then(() => {
+            showNotification('✅ Tất cả configs đã được copy vào clipboard!');
+        }).catch(err => {
+            console.error('Copy failed:', err);
+            showNotification('❌ Không thể copy configs');
+        });
+    }
+
+    function showNotification(message) {
+        const notification = document.createElement('div');
+        notification.textContent = message;
+        notification.style.cssText = `
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            padding: 15px 25px;
+            background: rgba(99, 102, 241, 0.95);
+            color: white;
+            border-radius: 8px;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+            z-index: 10000;
+            font-weight: 600;
+            animation: slideIn 0.3s ease;
+        `;
+        
+        document.body.appendChild(notification);
+        
+        setTimeout(() => {
+            notification.style.animation = 'slideOut 0.3s ease';
+            setTimeout(() => notification.remove(), 300);
+        }, 2000);
+    }
+
     function exportJSON() {
         if (!state.detectionResult) return;
         
