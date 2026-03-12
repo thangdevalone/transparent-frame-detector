@@ -410,6 +410,22 @@
     // ==============================
     // Canvas Drawing
     // ==============================
+    
+    /**
+     * Draw a checkerboard pattern to indicate transparent areas
+     * (like Photoshop's transparency grid)
+     */
+    function drawCheckerboard(ctx, width, height, cellSize) {
+        cellSize = cellSize || Math.max(6, Math.round(Math.min(width, height) / 80));
+        for (let y = 0; y < height; y += cellSize) {
+            for (let x = 0; x < width; x += cellSize) {
+                const isEven = ((Math.floor(x / cellSize) + Math.floor(y / cellSize)) % 2 === 0);
+                ctx.fillStyle = isEven ? '#cbcbcb' : '#ffffff';
+                ctx.fillRect(x, y, cellSize, cellSize);
+            }
+        }
+    }
+    
     function drawOriginalImage() {
         if (!state.image) return;
         
@@ -421,12 +437,14 @@
         dom.originalCanvas.width = w;
         dom.originalCanvas.height = h;
         const origCtx = dom.originalCanvas.getContext('2d');
+        drawCheckerboard(origCtx, w, h);
         origCtx.drawImage(img, 0, 0);
         
         // Result canvas (initially just the image)
         dom.resultCanvas.width = w;
         dom.resultCanvas.height = h;
         const resCtx = dom.resultCanvas.getContext('2d');
+        drawCheckerboard(resCtx, w, h);
         resCtx.drawImage(img, 0, 0);
         
         // Update info
@@ -446,6 +464,7 @@
         dom.resultCanvas.width = imageWidth;
         dom.resultCanvas.height = imageHeight;
         const resCtx = dom.resultCanvas.getContext('2d');
+        drawCheckerboard(resCtx, imageWidth, imageHeight);
         resCtx.drawImage(state.image, 0, 0);
         
         // Draw boxes
@@ -454,75 +473,144 @@
         
         boxes.forEach((box, i) => {
             const color = BOX_COLORS[i % BOX_COLORS.length];
-            
-            // Draw rectangle
             resCtx.strokeStyle = color;
             resCtx.lineWidth = lineWidth;
             resCtx.setLineDash([]);
-            resCtx.strokeRect(box.x, box.y, box.width, box.height);
             
-            // Draw corner accents
-            const cornerLen = Math.min(20, box.width / 4, box.height / 4);
-            resCtx.lineWidth = lineWidth * 1.5;
-            
-            // Top-left corner
-            resCtx.beginPath();
-            resCtx.moveTo(box.x, box.y + cornerLen);
-            resCtx.lineTo(box.x, box.y);
-            resCtx.lineTo(box.x + cornerLen, box.y);
-            resCtx.stroke();
-            
-            // Top-right corner
-            resCtx.beginPath();
-            resCtx.moveTo(box.x + box.width - cornerLen, box.y);
-            resCtx.lineTo(box.x + box.width, box.y);
-            resCtx.lineTo(box.x + box.width, box.y + cornerLen);
-            resCtx.stroke();
-            
-            // Bottom-left corner
-            resCtx.beginPath();
-            resCtx.moveTo(box.x, box.y + box.height - cornerLen);
-            resCtx.lineTo(box.x, box.y + box.height);
-            resCtx.lineTo(box.x + cornerLen, box.y + box.height);
-            resCtx.stroke();
-            
-            // Bottom-right corner
-            resCtx.beginPath();
-            resCtx.moveTo(box.x + box.width - cornerLen, box.y + box.height);
-            resCtx.lineTo(box.x + box.width, box.y + box.height);
-            resCtx.lineTo(box.x + box.width, box.y + box.height - cornerLen);
-            resCtx.stroke();
-            
-            // Draw label background
-            const label = `#${i + 1}`;
-            resCtx.font = `bold ${fontSize}px Inter, sans-serif`;
-            const metrics = resCtx.measureText(label);
-            const labelPadX = 8;
-            const labelPadY = 4;
-            const labelW = metrics.width + labelPadX * 2;
-            const labelH = fontSize + labelPadY * 2;
-            
-            resCtx.fillStyle = color;
-            resCtx.globalAlpha = 0.9;
-            
-            // Rounded label background
-            const lx = box.x;
-            const ly = box.y - labelH - 2;
-            const lyAdjusted = ly < 0 ? box.y + 2 : ly;
-            
-            roundRect(resCtx, lx, lyAdjusted, labelW, labelH, 4);
-            resCtx.fill();
-            
-            resCtx.globalAlpha = 1;
-            resCtx.fillStyle = '#ffffff';
-            resCtx.textBaseline = 'top';
-            resCtx.fillText(label, lx + labelPadX, lyAdjusted + labelPadY);
-            
-            // Semi-transparent fill
-            resCtx.fillStyle = color;
-            resCtx.globalAlpha = 0.06;
-            resCtx.fillRect(box.x, box.y, box.width, box.height);
-            resCtx.globalAlpha = 1;
+            if (box.rotatedRect) {
+                // === ROTATED RECTANGLE ===
+                const rr = box.rotatedRect;
+                const hw = rr.width / 2;
+                const hh = rr.height / 2;
+                const cornerLen = Math.min(20, rr.width / 4, rr.height / 4);
+                
+                resCtx.save();
+                resCtx.translate(rr.cx, rr.cy);
+                resCtx.rotate(rr.angle);
+                
+                // Draw main rectangle
+                resCtx.strokeRect(-hw, -hh, rr.width, rr.height);
+                
+                // Draw corner accents
+                resCtx.lineWidth = lineWidth * 1.5;
+                
+                // Top-left
+                resCtx.beginPath();
+                resCtx.moveTo(-hw, -hh + cornerLen);
+                resCtx.lineTo(-hw, -hh);
+                resCtx.lineTo(-hw + cornerLen, -hh);
+                resCtx.stroke();
+                // Top-right
+                resCtx.beginPath();
+                resCtx.moveTo(hw - cornerLen, -hh);
+                resCtx.lineTo(hw, -hh);
+                resCtx.lineTo(hw, -hh + cornerLen);
+                resCtx.stroke();
+                // Bottom-left
+                resCtx.beginPath();
+                resCtx.moveTo(-hw, hh - cornerLen);
+                resCtx.lineTo(-hw, hh);
+                resCtx.lineTo(-hw + cornerLen, hh);
+                resCtx.stroke();
+                // Bottom-right
+                resCtx.beginPath();
+                resCtx.moveTo(hw - cornerLen, hh);
+                resCtx.lineTo(hw, hh);
+                resCtx.lineTo(hw, hh - cornerLen);
+                resCtx.stroke();
+                
+                // Semi-transparent fill (rotated)
+                resCtx.fillStyle = color;
+                resCtx.globalAlpha = 0.06;
+                resCtx.fillRect(-hw, -hh, rr.width, rr.height);
+                resCtx.globalAlpha = 1;
+                
+                resCtx.restore();
+                
+                // Draw label at the rotated top-left corner (un-rotated text for readability)
+                const cosA = Math.cos(rr.angle);
+                const sinA = Math.sin(rr.angle);
+                const labelX = rr.cx + (-hw * cosA - (-hh) * sinA);
+                const labelY = rr.cy + (-hw * sinA + (-hh) * cosA);
+                
+                const label = `#${i + 1}`;
+                resCtx.font = `bold ${fontSize}px Inter, sans-serif`;
+                const metrics = resCtx.measureText(label);
+                const labelPadX = 8;
+                const labelPadY = 4;
+                const labelW = metrics.width + labelPadX * 2;
+                const labelH = fontSize + labelPadY * 2;
+                
+                resCtx.fillStyle = color;
+                resCtx.globalAlpha = 0.9;
+                const lyAdj = labelY - labelH - 2 < 0 ? labelY + 2 : labelY - labelH - 2;
+                roundRect(resCtx, labelX, lyAdj, labelW, labelH, 4);
+                resCtx.fill();
+                resCtx.globalAlpha = 1;
+                resCtx.fillStyle = '#ffffff';
+                resCtx.textBaseline = 'top';
+                resCtx.fillText(label, labelX + labelPadX, lyAdj + labelPadY);
+                
+            } else {
+                // === AXIS-ALIGNED RECTANGLE ===
+                resCtx.strokeRect(box.x, box.y, box.width, box.height);
+                
+                // Draw corner accents
+                const cornerLen = Math.min(20, box.width / 4, box.height / 4);
+                resCtx.lineWidth = lineWidth * 1.5;
+                
+                // Top-left corner
+                resCtx.beginPath();
+                resCtx.moveTo(box.x, box.y + cornerLen);
+                resCtx.lineTo(box.x, box.y);
+                resCtx.lineTo(box.x + cornerLen, box.y);
+                resCtx.stroke();
+                // Top-right corner
+                resCtx.beginPath();
+                resCtx.moveTo(box.x + box.width - cornerLen, box.y);
+                resCtx.lineTo(box.x + box.width, box.y);
+                resCtx.lineTo(box.x + box.width, box.y + cornerLen);
+                resCtx.stroke();
+                // Bottom-left corner
+                resCtx.beginPath();
+                resCtx.moveTo(box.x, box.y + box.height - cornerLen);
+                resCtx.lineTo(box.x, box.y + box.height);
+                resCtx.lineTo(box.x + cornerLen, box.y + box.height);
+                resCtx.stroke();
+                // Bottom-right corner
+                resCtx.beginPath();
+                resCtx.moveTo(box.x + box.width - cornerLen, box.y + box.height);
+                resCtx.lineTo(box.x + box.width, box.y + box.height);
+                resCtx.lineTo(box.x + box.width, box.y + box.height - cornerLen);
+                resCtx.stroke();
+                
+                // Draw label background
+                const label = `#${i + 1}`;
+                resCtx.font = `bold ${fontSize}px Inter, sans-serif`;
+                const metrics = resCtx.measureText(label);
+                const labelPadX = 8;
+                const labelPadY = 4;
+                const labelW = metrics.width + labelPadX * 2;
+                const labelH = fontSize + labelPadY * 2;
+                
+                resCtx.fillStyle = color;
+                resCtx.globalAlpha = 0.9;
+                const lx = box.x;
+                const ly = box.y - labelH - 2;
+                const lyAdjusted = ly < 0 ? box.y + 2 : ly;
+                roundRect(resCtx, lx, lyAdjusted, labelW, labelH, 4);
+                resCtx.fill();
+                resCtx.globalAlpha = 1;
+                resCtx.fillStyle = '#ffffff';
+                resCtx.textBaseline = 'top';
+                resCtx.fillText(label, lx + labelPadX, lyAdjusted + labelPadY);
+                
+                // Semi-transparent fill
+                resCtx.fillStyle = color;
+                resCtx.globalAlpha = 0.06;
+                resCtx.fillRect(box.x, box.y, box.width, box.height);
+                resCtx.globalAlpha = 1;
+            }
         });
         
         // Update info
@@ -554,7 +642,8 @@
         canvas.width = image.width * scale;
         canvas.height = image.height * scale;
         
-        // Draw image
+        // Draw checkerboard + image
+        drawCheckerboard(ctx, canvas.width, canvas.height, Math.max(4, Math.round(Math.min(canvas.width, canvas.height) / 40)));
         ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
         
         // Draw boxes

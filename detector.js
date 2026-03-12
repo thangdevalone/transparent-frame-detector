@@ -52,39 +52,69 @@ class FrameDetector {
         const minArea = width * height * (minAreaPercent / 100);
 
         let binary;
+        let transparencyBgBox = null;
         if (mode === 'auto') {
             // Multi-strategy: try all approaches and pick the best result
             const strategies = [];
 
             // Strategy 0 (highest priority if applicable): Transparency detection
-            // Photo strip templates often use transparent cut-out regions as frame cells
+            // Detects BOTH interior transparent cutouts AND the background transparent area
+            // Uses a two-pass approach:
+            //   Pass 1: Interior cutouts (erode → removeBorderRegions → dilate)
+            //   Pass 2: Background = ONE bounding box of all border-connected transparent pixels
             if (this._hasTransparency(pixels, width, height)) {
                 const binTransparent = this._detectTransparentRegions(pixels, width, height);
                 
-                // Step A: Erode to break thin connections between interior frames 
-                // and border-connected transparent regions (e.g., camera LCD connected
-                // to transparent corners through narrow gaps around the camera body)
+                // === Pass 1: Interior cutouts ===
                 const erodeRadius = Math.max(3, Math.round(Math.min(width, height) / 120));
                 let transEroded = this._erode(binTransparent, width, height, erodeRadius);
-                
-                // Step B: Remove border-connected regions (background transparency)
-                // After erosion, interior frames are separated from border regions
+                // Remove border-connected regions to isolate interior cutouts
                 transEroded = this._removeBorderRegions(transEroded, width, height);
+                const margin = Math.max(3, Math.round(Math.min(width, height) / 200));
+                let interiorClean = this._dilate(transEroded, width, height, erodeRadius + margin);
+                interiorClean = this._dilate(interiorClean, width, height, 3);
+                interiorClean = this._erode(interiorClean, width, height, 3);
+                interiorClean = this._fillHoles(interiorClean, width, height);
                 
-                // Step C: Dilate back to restore frame sizes + add breathing room margin
-                // Dilate slightly more than the erosion to expand frames beyond the exact
-                // transparent pixel boundary, including a thin decorative border
-                const margin = Math.max(3, Math.round(Math.min(width, height) / 150));
-                let transClean = this._dilate(transEroded, width, height, erodeRadius + margin);
+                // === Pass 2: Background bounding box ===
+                // Find border-connected transparent pixels on the ORIGINAL mask (pre-erode)
+                // and compute a single merged bounding box for them
+                let bgBox = null;
+                const borderConnected = this._getBorderConnectedMask(binTransparent, width, height);
+                let bgMinX = width, bgMinY = height, bgMaxX = 0, bgMaxY = 0;
+                let bgPixelCount = 0;
+                for (let y = 0; y < height; y++) {
+                    for (let x = 0; x < width; x++) {
+                        if (borderConnected[y * width + x] === 1) {
+                            bgMinX = Math.min(bgMinX, x);
+                            bgMinY = Math.min(bgMinY, y);
+                            bgMaxX = Math.max(bgMaxX, x);
+                            bgMaxY = Math.max(bgMaxY, y);
+                            bgPixelCount++;
+                        }
+                    }
+                }
+                if (bgPixelCount > minArea) {
+                    bgBox = {
+                        x: bgMinX, y: bgMinY,
+                        width: bgMaxX - bgMinX + 1,
+                        height: bgMaxY - bgMinY + 1,
+                        pixelCount: bgPixelCount
+                    };
+                }
                 
-                // Step D: Apply morphological close to fill small gaps
-                transClean = this._dilate(transClean, width, height, 3);
-                transClean = this._erode(transClean, width, height, 3);
-                transClean = this._fillHoles(transClean, width, height);
+                // Count: interior boxes + background (if exists)
+                const interiorCount = this._countValidBoxes(interiorClean, width, height, minArea);
+                const totalCount = interiorCount + (bgBox ? 1 : 0);
                 
-                const countTrans = this._countValidBoxes(transClean, width, height, minArea);
-                // Give transparency strategy a bonus in sorting by marking it specially
-                strategies.push({ binary: transClean, count: countTrans, mode: 'transparent', priority: true });
+                strategies.push({
+                    binary: interiorClean,
+                    count: totalCount,
+                    mode: 'transparent',
+                    priority: true,
+                    bgBox: bgBox,
+                    morphExpansion: margin
+                });
             }
 
             // Strategy 1: Whiteness detection (low saturation + high brightness)
@@ -110,9 +140,12 @@ class FrameDetector {
 
             // Pick strategy with the most valid boxes (prefer 2-20 range)
             // Priority strategies (transparency) win when they produce valid results
+            // For transparency, even 1 box is valid (single cutout frame)
             strategies.sort((a, b) => {
-                const aValid = a.count >= 2 && a.count <= 20;
-                const bValid = b.count >= 2 && b.count <= 20;
+                const aMin = a.priority ? 1 : 2;
+                const bMin = b.priority ? 1 : 2;
+                const aValid = a.count >= aMin && a.count <= 20;
+                const bValid = b.count >= bMin && b.count <= 20;
                 // Priority strategies (transparency) win when valid
                 if (a.priority && aValid) return -1;
                 if (b.priority && bValid) return 1;
@@ -123,6 +156,8 @@ class FrameDetector {
 
             binary = strategies[0].binary;
             effectiveMode = strategies[0].mode;
+            transparencyBgBox = strategies[0].bgBox || null;
+            var morphExpansion = strategies[0].morphExpansion || 0;
         } else if (effectiveMode === 'edge') {
             binary = this._edgeBasedDetection(blurred, width, height);
         } else if (effectiveMode === 'dark') {
@@ -166,6 +201,7 @@ class FrameDetector {
             boxes = this._mergeBoxes(boxes, mergeDistance);
         }
 
+
         // Smart split: If a box is significantly taller than the median,
         // try to split it by finding horizontal gaps using grayscale intensity
         // This runs AFTER merge to prevent re-merging of split results
@@ -176,14 +212,39 @@ class FrameDetector {
             boxes = this._normalizeSizes(boxes, width, height);
         }
 
+        // For transparency mode: compute rotated bounding boxes for interior frames
+        if (effectiveMode === 'transparent') {
+            const shrink = morphExpansion || 0;
+            boxes = boxes.map(box => {
+                const rotated = this._computeRotatedRect(binary, width, height, box, shrink);
+                return rotated ? { ...box, rotatedRect: rotated } : box;
+            });
+        }
+
+        // For transparency mode: add the pre-computed background box
+        if (effectiveMode === 'transparent' && transparencyBgBox) {
+            boxes.push(transparencyBgBox);
+        }
+
         // Apply padding (expand each box outward)
         if (padding !== 0) {
-            boxes = boxes.map(box => ({
-                x: Math.max(0, box.x - padding),
-                y: Math.max(0, box.y - padding),
-                width: Math.min(width - Math.max(0, box.x - padding), box.width + padding * 2),
-                height: Math.min(height - Math.max(0, box.y - padding), box.height + padding * 2),
-            }));
+            boxes = boxes.map(box => {
+                const padded = {
+                    ...box,
+                    x: Math.max(0, box.x - padding),
+                    y: Math.max(0, box.y - padding),
+                    width: Math.min(width - Math.max(0, box.x - padding), box.width + padding * 2),
+                    height: Math.min(height - Math.max(0, box.y - padding), box.height + padding * 2),
+                };
+                if (box.rotatedRect) {
+                    padded.rotatedRect = {
+                        ...box.rotatedRect,
+                        width: box.rotatedRect.width + padding * 2,
+                        height: box.rotatedRect.height + padding * 2
+                    };
+                }
+                return padded;
+            });
         }
 
         // Sort top-to-bottom, left-to-right
@@ -203,6 +264,100 @@ class FrameDetector {
             detectedMode: effectiveMode
         };
     }
+
+    /**
+     * Compute the minimum-area rotated bounding rectangle for a region using PCA.
+     * Returns { cx, cy, width, height, angle } where angle is in radians.
+     * Constrains scan to the box region to handle multi-region images correctly.
+     */
+    _computeRotatedRect(binary, imgWidth, imgHeight, box, shrink) {
+        if (!shrink) shrink = 0;
+        const scanMargin = 5;
+        const scanMinX = Math.max(0, box.x - scanMargin);
+        const scanMaxX = Math.min(imgWidth - 1, box.x + box.width + scanMargin);
+        const scanMinY = Math.max(0, box.y - scanMargin);
+        const scanMaxY = Math.min(imgHeight - 1, box.y + box.height + scanMargin);
+
+        let sumX = 0, sumY = 0, sumXX = 0, sumYY = 0, sumXY = 0, count = 0;
+
+        for (let y = scanMinY; y <= scanMaxY; y++) {
+            for (let x = scanMinX; x <= scanMaxX; x++) {
+                if (binary[y * imgWidth + x] === 1) {
+                    sumX += x;
+                    sumY += y;
+                    sumXX += x * x;
+                    sumYY += y * y;
+                    sumXY += x * y;
+                    count++;
+                }
+            }
+        }
+
+        if (count < 50) return null;
+
+        const cx = sumX / count;
+        const cy = sumY / count;
+
+        const sxx = sumXX / count - cx * cx;
+        const syy = sumYY / count - cy * cy;
+        const sxy = sumXY / count - cx * cy;
+
+        const angle = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+
+        if (Math.abs(angle) < 0.035) return null;
+
+        // Compute tight rotated bounding box
+        const cosA = Math.cos(-angle);
+        const sinA = Math.sin(-angle);
+        let rMinX = Infinity, rMinY = Infinity, rMaxX = -Infinity, rMaxY = -Infinity;
+
+        for (let y = scanMinY; y <= scanMaxY; y++) {
+            for (let x = scanMinX; x <= scanMaxX; x++) {
+                if (binary[y * imgWidth + x] === 1) {
+                    const dx = x - cx;
+                    const dy = y - cy;
+                    const rx = dx * cosA - dy * sinA;
+                    const ry = dx * sinA + dy * cosA;
+                    rMinX = Math.min(rMinX, rx);
+                    rMinY = Math.min(rMinY, ry);
+                    rMaxX = Math.max(rMaxX, rx);
+                    rMaxY = Math.max(rMaxY, ry);
+                }
+            }
+        }
+
+        // Use bb geometric center (not PCA centroid) for accurate positioning
+        const rcx = (rMinX + rMaxX) / 2;
+        const rcy = (rMinY + rMaxY) / 2;
+        const cosA2 = Math.cos(angle);
+        const sinA2 = Math.sin(angle);
+        const actualCx = cx + rcx * cosA2 - rcy * sinA2;
+        const actualCy = cy + rcx * sinA2 + rcy * cosA2;
+
+        // Derive dimensions from the AABB and angle (more robust than PCA tight bb
+        // which overshoots for non-perfect rectangular masks)
+        const c = Math.abs(Math.cos(angle));
+        const s = Math.abs(Math.sin(angle));
+        const cos2a = c * c - s * s;
+
+        if (Math.abs(cos2a) < 0.01) return null;
+
+        const aabbW = box.width - 2 * shrink;
+        const aabbH = box.height - 2 * shrink;
+        const W = (aabbW * c - aabbH * s) / cos2a;
+        const H = (aabbH * c - aabbW * s) / cos2a;
+
+        if (W <= 0 || H <= 0) return null;
+
+        return {
+            cx: actualCx,
+            cy: actualCy,
+            width: W,
+            height: H,
+            angle: angle
+        };
+    }
+
     /**
      * Quick count of valid boxes in a binary mask (for strategy comparison)
      */
@@ -240,11 +395,12 @@ class FrameDetector {
      * Photo strip templates often use transparent cut-out areas as frame cells.
      * Transparent pixels (alpha < 128) are marked as foreground.
      */
-    _detectTransparentRegions(pixels, width, height) {
+    _detectTransparentRegions(pixels, width, height, alphaThreshold) {
+        if (alphaThreshold === undefined) alphaThreshold = 128;
         const result = new Uint8Array(width * height);
         for (let i = 0; i < width * height; i++) {
             const alpha = pixels[i * 4 + 3];
-            if (alpha < 128) {
+            if (alpha < alphaThreshold) {
                 result[i] = 1;
             }
         }
@@ -841,6 +997,62 @@ class FrameDetector {
         return result;
     }
 
+    /**
+     * Get mask of ONLY border-connected foreground pixels.
+     * Inverse of _removeBorderRegions: returns the pixels that WOULD be removed.
+     * Used to identify background transparent regions.
+     */
+    _getBorderConnectedMask(data, width, height) {
+        const result = new Uint8Array(width * height); // starts all 0
+        const visited = new Uint8Array(width * height);
+        const queue = [];
+
+        // Seed from all border foreground pixels
+        for (let x = 0; x < width; x++) {
+            if (data[x] === 1 && !visited[x]) {
+                queue.push(x); visited[x] = 1;
+            }
+            const bi = (height-1)*width + x;
+            if (data[bi] === 1 && !visited[bi]) {
+                queue.push(bi); visited[bi] = 1;
+            }
+        }
+        for (let y = 0; y < height; y++) {
+            const li = y*width;
+            if (data[li] === 1 && !visited[li]) {
+                queue.push(li); visited[li] = 1;
+            }
+            const ri = y*width + width - 1;
+            if (data[ri] === 1 && !visited[ri]) {
+                queue.push(ri); visited[ri] = 1;
+            }
+        }
+
+        // BFS flood fill - mark border-connected pixels as 1
+        let head = 0;
+        while (head < queue.length) {
+            const idx = queue[head++];
+            result[idx] = 1; // Keep this pixel (it's border-connected)
+            const x = idx % width;
+            const y = Math.floor(idx / width);
+
+            const neighbors = [];
+            if (x > 0) neighbors.push(idx - 1);
+            if (x < width - 1) neighbors.push(idx + 1);
+            if (y > 0) neighbors.push(idx - width);
+            if (y < height - 1) neighbors.push(idx + width);
+
+            for (const ni of neighbors) {
+                if (!visited[ni] && data[ni] === 1) {
+                    visited[ni] = 1;
+                    queue.push(ni);
+                }
+            }
+        }
+
+        return result;
+    }
+
     // ===== Shared utilities =====
 
     _toGrayscale(pixels, width, height) {
@@ -1108,6 +1320,52 @@ class FrameDetector {
             result = newResult;
         }
         return result;
+    }
+
+    /**
+     * For transparency mode: merge all border-touching (background) boxes into one.
+     * Background transparent regions can be split into multiple disconnected parts
+     * by the opaque frame crossing the image. This merges them into a single frame.
+     */
+    _mergeBackgroundBoxes(boxes, imgWidth, imgHeight) {
+        const borderThreshold = Math.max(5, Math.round(Math.min(imgWidth, imgHeight) / 200));
+        const bgBoxes = [];
+        const interiorBoxes = [];
+
+        for (const box of boxes) {
+            const touchesBorder =
+                box.x <= borderThreshold ||
+                box.y <= borderThreshold ||
+                (box.x + box.width) >= (imgWidth - borderThreshold) ||
+                (box.y + box.height) >= (imgHeight - borderThreshold);
+
+            if (touchesBorder) {
+                bgBoxes.push(box);
+            } else {
+                interiorBoxes.push(box);
+            }
+        }
+
+        // Nothing to merge if 0 or 1 background box
+        if (bgBoxes.length <= 1) {
+            return boxes;
+        }
+
+        // Merge all background boxes into one bounding box
+        const minX = Math.min(...bgBoxes.map(b => b.x));
+        const minY = Math.min(...bgBoxes.map(b => b.y));
+        const maxX = Math.max(...bgBoxes.map(b => b.x + b.width));
+        const maxY = Math.max(...bgBoxes.map(b => b.y + b.height));
+
+        const mergedBg = {
+            x: minX,
+            y: minY,
+            width: maxX - minX,
+            height: maxY - minY,
+            pixelCount: bgBoxes.reduce((sum, b) => sum + (b.pixelCount || 0), 0)
+        };
+
+        return [...interiorBoxes, mergedBg];
     }
 
     _shouldMerge(a, b, d) {
