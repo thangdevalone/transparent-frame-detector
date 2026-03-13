@@ -68,6 +68,18 @@
         batchResultsPanel: document.getElementById('batchResultsPanel'),
         batchResultsList: document.getElementById('batchResultsList'),
         
+        // Edit Panel
+        frameEditPanel: document.getElementById('frameEditPanel'),
+        editPanelTitle: document.getElementById('editPanelTitle'),
+        editX: document.getElementById('editX'),
+        editY: document.getElementById('editY'),
+        editW: document.getElementById('editW'),
+        editH: document.getElementById('editH'),
+        editAngle: document.getElementById('editAngle'),
+        btnEditDone: document.getElementById('btnEditDone'),
+        btnEditDelete: document.getElementById('btnEditDelete'),
+        btnEditAdd: document.getElementById('btnEditAdd'),
+        
         // Background
         particles: document.getElementById('particles')
     };
@@ -82,7 +94,17 @@
         batchMode: false,
         batchResults: [], // Array of {filename, image, result, config}
         isProcessing: false, // Prevent duplicate processing
-        viewingBatchItem: false // Track if viewing a single item from batch
+        viewingBatchItem: false, // Track if viewing a single item from batch
+        selectedFrameIndex: -1 // Currently selected frame for editing (-1 = none)
+    };
+
+    // Canvas interaction state for drag operations
+    let canvasInteraction = {
+        mode: 'idle', // 'idle', 'move', 'resize-tl', 'resize-tr', 'resize-bl', 'resize-br', 'rotate'
+        startX: 0,
+        startY: 0,
+        origBox: null,
+        frameIndex: -1
     };
 
     const detector = new FrameDetector();
@@ -154,6 +176,22 @@
         dom.btnCopyConfig.addEventListener('click', copyCurrentConfig);
         dom.btnExportAllConfigs.addEventListener('click', exportAllConfigs);
         dom.btnCopyAllConfigs.addEventListener('click', copyAllConfigs);
+        
+        // Edit panel
+        dom.btnEditDone.addEventListener('click', deselectFrame);
+        dom.btnEditDelete.addEventListener('click', deleteSelectedFrame);
+        dom.btnEditAdd.addEventListener('click', addNewFrame);
+        
+        // Edit inputs — live update on change
+        const editInputs = [dom.editX, dom.editY, dom.editW, dom.editH, dom.editAngle];
+        editInputs.forEach(input => {
+            input.addEventListener('input', applyEditValues);
+        });
+        
+        // Canvas drag interactions
+        dom.resultCanvas.addEventListener('mousedown', onCanvasMouseDown);
+        document.addEventListener('mousemove', onCanvasMouseMove);
+        document.addEventListener('mouseup', onCanvasMouseUp);
         
         // Tabs
         document.querySelectorAll('.tab-btn').forEach(btn => {
@@ -613,6 +651,123 @@
             }
         });
         
+        // Draw selection highlight with interactive handles
+        if (state.selectedFrameIndex >= 0 && state.selectedFrameIndex < boxes.length) {
+            const selBox = boxes[state.selectedFrameIndex];
+            const selColor = BOX_COLORS[state.selectedFrameIndex % BOX_COLORS.length];
+            const hlWidth = lineWidth * 2;
+            const handleR = Math.max(6, Math.min(10, imageWidth / 120));
+            
+            resCtx.setLineDash([8, 6]);
+            
+            const drawHandle = (x, y) => {
+                resCtx.beginPath();
+                resCtx.arc(x, y, handleR, 0, Math.PI * 2);
+                resCtx.fillStyle = selColor;
+                resCtx.fill();
+                resCtx.strokeStyle = '#fff';
+                resCtx.lineWidth = 2;
+                resCtx.setLineDash([]);
+                resCtx.stroke();
+                resCtx.setLineDash([8, 6]);
+            };
+            
+            if (selBox.rotatedRect) {
+                const rr = selBox.rotatedRect;
+                const hw = rr.width / 2;
+                const hh = rr.height / 2;
+                
+                resCtx.save();
+                resCtx.translate(rr.cx, rr.cy);
+                resCtx.rotate(rr.angle);
+                
+                // Dashed border
+                resCtx.strokeStyle = 'rgba(255,255,255,0.5)';
+                resCtx.lineWidth = hlWidth + 2;
+                resCtx.strokeRect(-hw, -hh, rr.width, rr.height);
+                resCtx.strokeStyle = selColor;
+                resCtx.lineWidth = hlWidth;
+                resCtx.strokeRect(-hw, -hh, rr.width, rr.height);
+                
+                // Corner handles
+                resCtx.setLineDash([]);
+                drawHandle(-hw, -hh);
+                drawHandle(hw, -hh);
+                drawHandle(-hw, hh);
+                drawHandle(hw, hh);
+                
+                // Rotation handle (above top center)
+                const rotHandleY = -hh - 30;
+                resCtx.beginPath();
+                resCtx.moveTo(0, -hh);
+                resCtx.lineTo(0, rotHandleY);
+                resCtx.strokeStyle = selColor;
+                resCtx.lineWidth = 2;
+                resCtx.stroke();
+                
+                resCtx.beginPath();
+                resCtx.arc(0, rotHandleY, handleR, 0, Math.PI * 2);
+                resCtx.fillStyle = '#a855f7';
+                resCtx.fill();
+                resCtx.strokeStyle = '#fff';
+                resCtx.lineWidth = 2;
+                resCtx.stroke();
+                
+                // Rotation icon (↻)
+                resCtx.fillStyle = '#fff';
+                resCtx.font = `bold ${handleR}px sans-serif`;
+                resCtx.textAlign = 'center';
+                resCtx.textBaseline = 'middle';
+                resCtx.fillText('↻', 0, rotHandleY);
+                
+                resCtx.restore();
+            } else {
+                const x1 = selBox.x, y1 = selBox.y;
+                const x2 = selBox.x + selBox.width, y2 = selBox.y + selBox.height;
+                
+                // Dashed border
+                resCtx.strokeStyle = 'rgba(255,255,255,0.5)';
+                resCtx.lineWidth = hlWidth + 2;
+                resCtx.strokeRect(x1, y1, selBox.width, selBox.height);
+                resCtx.strokeStyle = selColor;
+                resCtx.lineWidth = hlWidth;
+                resCtx.strokeRect(x1, y1, selBox.width, selBox.height);
+                
+                // Corner handles
+                resCtx.setLineDash([]);
+                drawHandle(x1, y1);
+                drawHandle(x2, y1);
+                drawHandle(x1, y2);
+                drawHandle(x2, y2);
+                
+                // Rotation handle
+                const rotY = y1 - 30;
+                const midX = (x1 + x2) / 2;
+                resCtx.beginPath();
+                resCtx.moveTo(midX, y1);
+                resCtx.lineTo(midX, rotY);
+                resCtx.strokeStyle = selColor;
+                resCtx.lineWidth = 2;
+                resCtx.stroke();
+                
+                resCtx.beginPath();
+                resCtx.arc(midX, rotY, handleR, 0, Math.PI * 2);
+                resCtx.fillStyle = '#a855f7';
+                resCtx.fill();
+                resCtx.strokeStyle = '#fff';
+                resCtx.lineWidth = 2;
+                resCtx.stroke();
+                
+                resCtx.fillStyle = '#fff';
+                resCtx.font = `bold ${handleR}px sans-serif`;
+                resCtx.textAlign = 'center';
+                resCtx.textBaseline = 'middle';
+                resCtx.fillText('↻', midX, rotY);
+            }
+            
+            resCtx.setLineDash([]);
+        }
+        
         // Update info
         dom.detectedCount.textContent = `${boxes.length} khung phát hiện`;
     }
@@ -757,7 +912,7 @@
         if (boxes.length === 0) {
             dom.resultsBody.innerHTML = `
                 <tr class="empty-row">
-                    <td colspan="6">Không phát hiện được khung nào. Thử điều chỉnh tham số.</td>
+                    <td colspan="7">Không phát hiện được khung nào. Thử điều chỉnh tham số.</td>
                 </tr>
             `;
             return;
@@ -765,30 +920,461 @@
         
         dom.resultsBody.innerHTML = boxes.map((box, i) => {
             const color = BOX_COLORS[i % BOX_COLORS.length];
-            const area = box.width * box.height;
+            const angleDeg = box.rotatedRect ? (box.rotatedRect.angle * 180 / Math.PI).toFixed(1) + '°' : '0°';
+            const isSelected = state.selectedFrameIndex === i;
             return `
-                <tr class="row-highlight" style="animation-delay: ${i * 0.05}s">
+                <tr class="row-highlight${isSelected ? ' selected-row' : ''}" style="animation-delay: ${i * 0.05}s" data-frame-index="${i}">
                     <td>
                         <span class="row-index" style="background: ${color}">${i + 1}</span>
                     </td>
-                    <td>${box.x}</td>
-                    <td>${box.y}</td>
-                    <td>${box.width}</td>
-                    <td>${box.height}</td>
-                    <td>${area.toLocaleString()}</td>
+                    <td>${Math.round(box.rotatedRect ? box.rotatedRect.cx - box.rotatedRect.width/2 : box.x)}</td>
+                    <td>${Math.round(box.rotatedRect ? box.rotatedRect.cy - box.rotatedRect.height/2 : box.y)}</td>
+                    <td>${Math.round(box.rotatedRect ? box.rotatedRect.width : box.width)}</td>
+                    <td>${Math.round(box.rotatedRect ? box.rotatedRect.height : box.height)}</td>
+                    <td>${angleDeg}</td>
+                    <td><button class="btn-edit-row" data-index="${i}">✏️</button></td>
                 </tr>
             `;
         }).join('');
+        
+        // Bind row click events
+        dom.resultsBody.querySelectorAll('tr[data-frame-index]').forEach(row => {
+            row.addEventListener('click', function(e) {
+                // Don't trigger if clicking the edit button itself
+                if (e.target.classList.contains('btn-edit-row')) return;
+                const idx = parseInt(this.dataset.frameIndex);
+                selectFrame(idx);
+            });
+        });
+        
+        // Bind edit button click
+        dom.resultsBody.querySelectorAll('.btn-edit-row').forEach(btn => {
+            btn.addEventListener('click', function() {
+                const idx = parseInt(this.dataset.index);
+                selectFrame(idx);
+            });
+        });
     }
 
     function clearResults() {
         dom.resultsBody.innerHTML = `
             <tr class="empty-row">
-                <td colspan="6">Chưa có dữ liệu. Nhấn "Phát hiện khung" để bắt đầu.</td>
+                <td colspan="7">Chưa có dữ liệu. Nhấn "Phát hiện khung" để bắt đầu.</td>
             </tr>
         `;
         dom.detectedCount.textContent = '-- khung';
         dom.imageSize.textContent = '--';
+        deselectFrame();
+    }
+
+    // ==============================
+    // Frame Editing
+    // ==============================
+    function selectFrame(index) {
+        if (!state.detectionResult || index < 0 || index >= state.detectionResult.boxes.length) return;
+        
+        state.selectedFrameIndex = index;
+        const box = state.detectionResult.boxes[index];
+        
+        // Update edit panel title
+        dom.editPanelTitle.textContent = `✏️ Chỉnh khung #${index + 1}`;
+        
+        // Fill edit inputs
+        if (box.rotatedRect) {
+            dom.editX.value = Math.round(box.rotatedRect.cx - box.rotatedRect.width / 2);
+            dom.editY.value = Math.round(box.rotatedRect.cy - box.rotatedRect.height / 2);
+            dom.editW.value = Math.round(box.rotatedRect.width);
+            dom.editH.value = Math.round(box.rotatedRect.height);
+            dom.editAngle.value = parseFloat((box.rotatedRect.angle * 180 / Math.PI).toFixed(1));
+        } else {
+            dom.editX.value = Math.round(box.x);
+            dom.editY.value = Math.round(box.y);
+            dom.editW.value = Math.round(box.width);
+            dom.editH.value = Math.round(box.height);
+            dom.editAngle.value = 0;
+        }
+        
+        // Show edit panel
+        dom.frameEditPanel.classList.remove('hidden');
+        
+        // Highlight selected row
+        dom.resultsBody.querySelectorAll('tr').forEach(row => row.classList.remove('selected-row'));
+        const selectedRow = dom.resultsBody.querySelector(`tr[data-frame-index="${index}"]`);
+        if (selectedRow) selectedRow.classList.add('selected-row');
+        
+        // Redraw canvas with selection highlight
+        drawDetectionResults(state.detectionResult);
+        
+        // Switch to result tab to see changes
+        switchTab('result');
+    }
+    
+    function deselectFrame() {
+        state.selectedFrameIndex = -1;
+        dom.frameEditPanel.classList.add('hidden');
+        
+        // Remove row highlights
+        dom.resultsBody.querySelectorAll('tr').forEach(row => row.classList.remove('selected-row'));
+        
+        // Redraw without highlight
+        if (state.detectionResult) {
+            drawDetectionResults(state.detectionResult);
+        }
+    }
+    
+    function applyEditValues() {
+        if (state.selectedFrameIndex < 0 || !state.detectionResult) return;
+        
+        const box = state.detectionResult.boxes[state.selectedFrameIndex];
+        const x = parseInt(dom.editX.value) || 0;
+        const y = parseInt(dom.editY.value) || 0;
+        const w = Math.max(1, parseInt(dom.editW.value) || 1);
+        const h = Math.max(1, parseInt(dom.editH.value) || 1);
+        const angleDeg = parseFloat(dom.editAngle.value) || 0;
+        const angleRad = angleDeg * Math.PI / 180;
+        
+        if (Math.abs(angleDeg) > 0.5) {
+            // Use rotated rect
+            box.rotatedRect = {
+                cx: x + w / 2,
+                cy: y + h / 2,
+                width: w,
+                height: h,
+                angle: angleRad
+            };
+            // Also update AABB to encompass rotated rect
+            const cosA = Math.abs(Math.cos(angleRad));
+            const sinA = Math.abs(Math.sin(angleRad));
+            const aabbW = Math.ceil(w * cosA + h * sinA);
+            const aabbH = Math.ceil(w * sinA + h * cosA);
+            box.x = Math.round(box.rotatedRect.cx - aabbW / 2);
+            box.y = Math.round(box.rotatedRect.cy - aabbH / 2);
+            box.width = aabbW;
+            box.height = aabbH;
+        } else {
+            // Axis-aligned
+            delete box.rotatedRect;
+            box.x = x;
+            box.y = y;
+            box.width = w;
+            box.height = h;
+        }
+        
+        // Redraw
+        drawDetectionResults(state.detectionResult);
+        updateResultsTable(state.detectionResult.boxes);
+    }
+    
+    function deleteSelectedFrame() {
+        if (state.selectedFrameIndex < 0 || !state.detectionResult) return;
+        
+        const idx = state.selectedFrameIndex;
+        state.detectionResult.boxes.splice(idx, 1);
+        deselectFrame();
+        drawDetectionResults(state.detectionResult);
+        updateResultsTable(state.detectionResult.boxes);
+        dom.detectedCount.textContent = `${state.detectionResult.boxes.length} khung phát hiện`;
+        showNotification(`🗑️ Đã xóa khung #${idx + 1}`);
+    }
+    
+    function addNewFrame() {
+        if (!state.detectionResult) return;
+        
+        const imgW = state.detectionResult.imageWidth;
+        const imgH = state.detectionResult.imageHeight;
+        const newBox = {
+            x: Math.round(imgW * 0.2),
+            y: Math.round(imgH * 0.2),
+            width: Math.round(imgW * 0.6),
+            height: Math.round(imgH * 0.4),
+            pixelCount: 0
+        };
+        
+        state.detectionResult.boxes.push(newBox);
+        drawDetectionResults(state.detectionResult);
+        updateResultsTable(state.detectionResult.boxes);
+        dom.detectedCount.textContent = `${state.detectionResult.boxes.length} khung phát hiện`;
+        
+        // Select the newly added frame
+        selectFrame(state.detectionResult.boxes.length - 1);
+        showNotification('➕ Đã thêm khung mới — chỉnh vị trí bên dưới');
+    }
+
+    // ==============================
+    // Canvas Drag Interactions
+    // ==============================
+    function getCanvasCoords(e) {
+        const rect = dom.resultCanvas.getBoundingClientRect();
+        const scaleX = dom.resultCanvas.width / rect.width;
+        const scaleY = dom.resultCanvas.height / rect.height;
+        return {
+            x: (e.clientX - rect.left) * scaleX,
+            y: (e.clientY - rect.top) * scaleY
+        };
+    }
+
+    function hitTestFrames(cx, cy) {
+        const boxes = state.detectionResult?.boxes;
+        if (!boxes) return null;
+
+        const handleSize = Math.max(12, Math.min(18, (state.detectionResult.imageWidth || 500) / 60));
+
+        for (let i = boxes.length - 1; i >= 0; i--) {
+            const box = boxes[i];
+
+            if (box.rotatedRect) {
+                const rr = box.rotatedRect;
+                const dx = cx - rr.cx;
+                const dy = cy - rr.cy;
+                const cosA = Math.cos(-rr.angle);
+                const sinA = Math.sin(-rr.angle);
+                const localX = dx * cosA - dy * sinA;
+                const localY = dx * sinA + dy * cosA;
+
+                const hw = rr.width / 2;
+                const hh = rr.height / 2;
+
+                // Rotation handle
+                const rotHandleY = -hh - 30;
+                if (Math.abs(localX) < handleSize && Math.abs(localY - rotHandleY) < handleSize) {
+                    return { frameIndex: i, hitType: 'rotate' };
+                }
+
+                // Corners
+                const corners = [
+                    { x: -hw, y: -hh, type: 'resize-tl' },
+                    { x: hw, y: -hh, type: 'resize-tr' },
+                    { x: -hw, y: hh, type: 'resize-bl' },
+                    { x: hw, y: hh, type: 'resize-br' }
+                ];
+                for (const c of corners) {
+                    if (Math.abs(localX - c.x) < handleSize && Math.abs(localY - c.y) < handleSize) {
+                        return { frameIndex: i, hitType: c.type };
+                    }
+                }
+
+                // Body
+                if (localX >= -hw && localX <= hw && localY >= -hh && localY <= hh) {
+                    return { frameIndex: i, hitType: 'move' };
+                }
+            } else {
+                const x1 = box.x, y1 = box.y;
+                const x2 = box.x + box.width, y2 = box.y + box.height;
+                const midX = (x1 + x2) / 2;
+
+                // Rotation handle
+                if (Math.abs(cx - midX) < handleSize && Math.abs(cy - (y1 - 30)) < handleSize) {
+                    return { frameIndex: i, hitType: 'rotate' };
+                }
+
+                // Corners
+                const corners = [
+                    { x: x1, y: y1, type: 'resize-tl' },
+                    { x: x2, y: y1, type: 'resize-tr' },
+                    { x: x1, y: y2, type: 'resize-bl' },
+                    { x: x2, y: y2, type: 'resize-br' }
+                ];
+                for (const c of corners) {
+                    if (Math.abs(cx - c.x) < handleSize && Math.abs(cy - c.y) < handleSize) {
+                        return { frameIndex: i, hitType: c.type };
+                    }
+                }
+
+                // Body
+                if (cx >= x1 && cx <= x2 && cy >= y1 && cy <= y2) {
+                    return { frameIndex: i, hitType: 'move' };
+                }
+            }
+        }
+        return null;
+    }
+
+    function onCanvasMouseDown(e) {
+        if (!state.detectionResult || state.activeTab !== 'result') return;
+
+        const coords = getCanvasCoords(e);
+        const hit = hitTestFrames(coords.x, coords.y);
+
+        if (!hit) {
+            deselectFrame();
+            return;
+        }
+
+        selectFrame(hit.frameIndex);
+
+        const box = state.detectionResult.boxes[hit.frameIndex];
+        canvasInteraction = {
+            mode: hit.hitType,
+            startX: coords.x,
+            startY: coords.y,
+            origBox: JSON.parse(JSON.stringify(box)),
+            frameIndex: hit.frameIndex
+        };
+
+        e.preventDefault();
+    }
+
+    function onCanvasMouseMove(e) {
+        if (canvasInteraction.mode === 'idle') {
+            // Only update cursor on hover
+            if (!state.detectionResult || state.activeTab !== 'result') return;
+            const rect = dom.resultCanvas.getBoundingClientRect();
+            if (e.clientX < rect.left || e.clientX > rect.right || 
+                e.clientY < rect.top || e.clientY > rect.bottom) return;
+                
+            const coords = getCanvasCoords(e);
+            const hit = hitTestFrames(coords.x, coords.y);
+            if (!hit) {
+                dom.resultCanvas.style.cursor = 'default';
+            } else if (hit.hitType === 'move') {
+                dom.resultCanvas.style.cursor = 'move';
+            } else if (hit.hitType === 'rotate') {
+                dom.resultCanvas.style.cursor = 'grab';
+            } else {
+                const cursors = {
+                    'resize-tl': 'nw-resize', 'resize-tr': 'ne-resize',
+                    'resize-bl': 'sw-resize', 'resize-br': 'se-resize'
+                };
+                dom.resultCanvas.style.cursor = cursors[hit.hitType] || 'default';
+            }
+            return;
+        }
+
+        const coords = getCanvasCoords(e);
+        const dx = coords.x - canvasInteraction.startX;
+        const dy = coords.y - canvasInteraction.startY;
+        const box = state.detectionResult.boxes[canvasInteraction.frameIndex];
+        const orig = canvasInteraction.origBox;
+
+        if (canvasInteraction.mode === 'move') {
+            if (orig.rotatedRect) {
+                box.rotatedRect.cx = orig.rotatedRect.cx + dx;
+                box.rotatedRect.cy = orig.rotatedRect.cy + dy;
+                box.x = Math.round(orig.x + dx);
+                box.y = Math.round(orig.y + dy);
+            } else {
+                box.x = Math.round(orig.x + dx);
+                box.y = Math.round(orig.y + dy);
+            }
+        } else if (canvasInteraction.mode === 'rotate') {
+            const cx = orig.rotatedRect ? orig.rotatedRect.cx : orig.x + orig.width / 2;
+            const cy = orig.rotatedRect ? orig.rotatedRect.cy : orig.y + orig.height / 2;
+            let angle = Math.atan2(coords.x - cx, -(coords.y - cy));
+            // Clamp to [-45°, 45°]
+            angle = Math.max(-Math.PI / 4, Math.min(Math.PI / 4, angle));
+
+            if (!box.rotatedRect) {
+                box.rotatedRect = {
+                    cx: orig.x + orig.width / 2,
+                    cy: orig.y + orig.height / 2,
+                    width: orig.width,
+                    height: orig.height,
+                    angle: 0
+                };
+            }
+            box.rotatedRect.angle = angle;
+
+            // Update AABB
+            const cosA = Math.abs(Math.cos(angle));
+            const sinA = Math.abs(Math.sin(angle));
+            const w = box.rotatedRect.width;
+            const h = box.rotatedRect.height;
+            box.width = Math.ceil(w * cosA + h * sinA);
+            box.height = Math.ceil(w * sinA + h * cosA);
+            box.x = Math.round(box.rotatedRect.cx - box.width / 2);
+            box.y = Math.round(box.rotatedRect.cy - box.height / 2);
+        } else if (canvasInteraction.mode.startsWith('resize')) {
+            if (orig.rotatedRect) {
+                const angle = orig.rotatedRect.angle;
+                const cosA = Math.cos(-angle);
+                const sinA = Math.sin(-angle);
+                const ldx = dx * cosA - dy * sinA;
+                const ldy = dx * sinA + dy * cosA;
+
+                let newW, newH, offsetX, offsetY;
+
+                if (canvasInteraction.mode === 'resize-tl') {
+                    newW = Math.max(20, orig.rotatedRect.width - ldx);
+                    newH = Math.max(20, orig.rotatedRect.height - ldy);
+                    offsetX = ldx / 2; offsetY = ldy / 2;
+                } else if (canvasInteraction.mode === 'resize-tr') {
+                    newW = Math.max(20, orig.rotatedRect.width + ldx);
+                    newH = Math.max(20, orig.rotatedRect.height - ldy);
+                    offsetX = ldx / 2; offsetY = ldy / 2;
+                } else if (canvasInteraction.mode === 'resize-bl') {
+                    newW = Math.max(20, orig.rotatedRect.width - ldx);
+                    newH = Math.max(20, orig.rotatedRect.height + ldy);
+                    offsetX = ldx / 2; offsetY = ldy / 2;
+                } else {
+                    newW = Math.max(20, orig.rotatedRect.width + ldx);
+                    newH = Math.max(20, orig.rotatedRect.height + ldy);
+                    offsetX = ldx / 2; offsetY = ldy / 2;
+                }
+
+                box.rotatedRect.width = newW;
+                box.rotatedRect.height = newH;
+
+                const cosA2 = Math.cos(angle);
+                const sinA2 = Math.sin(angle);
+                box.rotatedRect.cx = orig.rotatedRect.cx + offsetX * cosA2 - offsetY * sinA2;
+                box.rotatedRect.cy = orig.rotatedRect.cy + offsetX * sinA2 + offsetY * cosA2;
+
+                const ca = Math.abs(Math.cos(angle));
+                const sa = Math.abs(Math.sin(angle));
+                box.width = Math.ceil(newW * ca + newH * sa);
+                box.height = Math.ceil(newW * sa + newH * ca);
+                box.x = Math.round(box.rotatedRect.cx - box.width / 2);
+                box.y = Math.round(box.rotatedRect.cy - box.height / 2);
+            } else {
+                if (canvasInteraction.mode === 'resize-br') {
+                    box.width = Math.max(20, Math.round(orig.width + dx));
+                    box.height = Math.max(20, Math.round(orig.height + dy));
+                } else if (canvasInteraction.mode === 'resize-bl') {
+                    box.x = Math.round(orig.x + dx);
+                    box.width = Math.max(20, Math.round(orig.width - dx));
+                    box.height = Math.max(20, Math.round(orig.height + dy));
+                } else if (canvasInteraction.mode === 'resize-tr') {
+                    box.y = Math.round(orig.y + dy);
+                    box.width = Math.max(20, Math.round(orig.width + dx));
+                    box.height = Math.max(20, Math.round(orig.height - dy));
+                } else if (canvasInteraction.mode === 'resize-tl') {
+                    box.x = Math.round(orig.x + dx);
+                    box.y = Math.round(orig.y + dy);
+                    box.width = Math.max(20, Math.round(orig.width - dx));
+                    box.height = Math.max(20, Math.round(orig.height - dy));
+                }
+            }
+        }
+
+        drawDetectionResults(state.detectionResult);
+        updateEditPanelFromBox(box);
+        e.preventDefault();
+    }
+
+    function onCanvasMouseUp() {
+        if (canvasInteraction.mode !== 'idle') {
+            canvasInteraction.mode = 'idle';
+            if (state.detectionResult) {
+                updateResultsTable(state.detectionResult.boxes);
+            }
+        }
+    }
+
+    function updateEditPanelFromBox(box) {
+        if (state.selectedFrameIndex < 0) return;
+        if (box.rotatedRect) {
+            dom.editX.value = Math.round(box.rotatedRect.cx - box.rotatedRect.width / 2);
+            dom.editY.value = Math.round(box.rotatedRect.cy - box.rotatedRect.height / 2);
+            dom.editW.value = Math.round(box.rotatedRect.width);
+            dom.editH.value = Math.round(box.rotatedRect.height);
+            dom.editAngle.value = parseFloat((box.rotatedRect.angle * 180 / Math.PI).toFixed(1));
+        } else {
+            dom.editX.value = Math.round(box.x);
+            dom.editY.value = Math.round(box.y);
+            dom.editW.value = Math.round(box.width);
+            dom.editH.value = Math.round(box.height);
+            dom.editAngle.value = 0;
+        }
     }
 
     // ==============================

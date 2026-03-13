@@ -270,15 +270,54 @@
                                     <th>Y</th>
                                     <th>Width</th>
                                     <th>Height</th>
-                                    <th>Area (px²)</th>
+                                    <th>Angle</th>
+                                    <th></th>
                                 </tr>
                             </thead>
                             <tbody id="resultsBody">
                                 <tr class="empty-row">
-                                    <td colspan="6">Chưa có dữ liệu. Nhấn "Phát hiện khung" để bắt đầu.</td>
+                                    <td colspan="7">Chưa có dữ liệu. Nhấn "Phát hiện khung" để bắt đầu.</td>
                                 </tr>
                             </tbody>
                         </table>
+                    </div>
+
+                    <!-- Frame Edit Panel (hidden until a frame is selected) -->
+                    <div class="frame-edit-panel hidden" id="frameEditPanel">
+                        <div class="edit-panel-header">
+                            <h4 id="editPanelTitle">✏️ Chỉnh khung #1</h4>
+                            <button class="btn-edit-done" id="btnEditDone" title="Xong">✓ Xong</button>
+                        </div>
+                        <div class="edit-inputs-grid">
+                            <div class="edit-input-group">
+                                <label for="editX">X</label>
+                                <input type="number" id="editX" class="edit-input" step="1">
+                            </div>
+                            <div class="edit-input-group">
+                                <label for="editY">Y</label>
+                                <input type="number" id="editY" class="edit-input" step="1">
+                            </div>
+                            <div class="edit-input-group">
+                                <label for="editW">Width</label>
+                                <input type="number" id="editW" class="edit-input" step="1" min="1">
+                            </div>
+                            <div class="edit-input-group">
+                                <label for="editH">Height</label>
+                                <input type="number" id="editH" class="edit-input" step="1" min="1">
+                            </div>
+                            <div class="edit-input-group">
+                                <label for="editAngle">Angle (°)</label>
+                                <input type="number" id="editAngle" class="edit-input" step="0.5" min="-45" max="45">
+                            </div>
+                        </div>
+                        <div class="edit-panel-actions">
+                            <button class="btn-edit-delete" id="btnEditDelete">
+                                🗑️ Xóa khung
+                            </button>
+                            <button class="btn-edit-add" id="btnEditAdd">
+                                ➕ Thêm khung
+                            </button>
+                        </div>
                     </div>
                 </div>
 

@@ -272,6 +272,7 @@ class FrameDetector {
      */
     _computeRotatedRect(binary, imgWidth, imgHeight, box, shrink) {
         if (!shrink) shrink = 0;
+
         const scanMargin = 5;
         const scanMinX = Math.max(0, box.x - scanMargin);
         const scanMaxX = Math.min(imgWidth - 1, box.x + box.width + scanMargin);
@@ -302,9 +303,17 @@ class FrameDetector {
         const syy = sumYY / count - cy * cy;
         const sxy = sumXY / count - cx * cy;
 
-        const angle = 0.5 * Math.atan2(2 * sxy, sxx - syy);
+        let angle = 0.5 * Math.atan2(2 * sxy, sxx - syy);
 
-        if (Math.abs(angle) < 0.035) return null;
+        // Normalize angle to [-π/4, π/4] range.
+        // PCA can return angles near ±90° for tall rectangles that are slightly
+        // tilted. E.g. a portrait rect tilted 7° clockwise gives PCA angle ≈ 83°.
+        // Normalizing to [-45°,45°] extracts the actual tilt from the nearest axis.
+        while (angle > Math.PI / 4) angle -= Math.PI / 2;
+        while (angle < -Math.PI / 4) angle += Math.PI / 2;
+
+        // Skip rotation for very small tilt angles (< ~3.4°) — likely noise
+        if (Math.abs(angle) < 0.06) return null;
 
         // Compute tight rotated bounding box
         const cosA = Math.cos(-angle);
@@ -326,6 +335,12 @@ class FrameDetector {
             }
         }
 
+        // Use direct PCA tight bounding box dimensions minus morph expansion
+        const W = (rMaxX - rMinX) - 2 * shrink;
+        const H = (rMaxY - rMinY) - 2 * shrink;
+
+        if (W <= 0 || H <= 0) return null;
+
         // Use bb geometric center (not PCA centroid) for accurate positioning
         const rcx = (rMinX + rMaxX) / 2;
         const rcy = (rMinY + rMaxY) / 2;
@@ -333,21 +348,6 @@ class FrameDetector {
         const sinA2 = Math.sin(angle);
         const actualCx = cx + rcx * cosA2 - rcy * sinA2;
         const actualCy = cy + rcx * sinA2 + rcy * cosA2;
-
-        // Derive dimensions from the AABB and angle (more robust than PCA tight bb
-        // which overshoots for non-perfect rectangular masks)
-        const c = Math.abs(Math.cos(angle));
-        const s = Math.abs(Math.sin(angle));
-        const cos2a = c * c - s * s;
-
-        if (Math.abs(cos2a) < 0.01) return null;
-
-        const aabbW = box.width - 2 * shrink;
-        const aabbH = box.height - 2 * shrink;
-        const W = (aabbW * c - aabbH * s) / cos2a;
-        const H = (aabbH * c - aabbW * s) / cos2a;
-
-        if (W <= 0 || H <= 0) return null;
 
         return {
             cx: actualCx,
