@@ -24,14 +24,14 @@
         // Sections
         uploadSection: document.getElementById('uploadSection'),
         processingSection: document.getElementById('processingSection'),
-        
+
         // Upload
         dropZone: document.getElementById('dropZone'),
         fileInput: document.getElementById('fileInput'),
         fileInputSingle: document.getElementById('fileInputSingle'),
         btnUploadFolder: document.getElementById('btnUploadFolder'),
         btnUploadSingle: document.getElementById('btnUploadSingle'),
-        
+
         // Controls
         detectionMode: document.getElementById('detectionMode'),
         threshold: document.getElementById('threshold'),
@@ -42,7 +42,7 @@
         mergeDistanceValue: document.getElementById('mergeDistanceValue'),
         padding: document.getElementById('padding'),
         paddingValue: document.getElementById('paddingValue'),
-        
+
         // Buttons
         btnDetect: document.getElementById('btnDetect'),
         btnNewImage: document.getElementById('btnNewImage'),
@@ -51,23 +51,23 @@
         btnCopyConfig: document.getElementById('btnCopyConfig'),
         btnExportAllConfigs: document.getElementById('btnExportAllConfigs'),
         btnCopyAllConfigs: document.getElementById('btnCopyAllConfigs'),
-        
+
         // Canvas
         resultCanvas: document.getElementById('resultCanvas'),
         originalCanvas: document.getElementById('originalCanvas'),
         binaryCanvas: document.getElementById('binaryCanvas'),
         canvasWrapper: document.getElementById('canvasWrapper'),
         canvasOverlay: document.getElementById('canvasOverlay'),
-        
+
         // Info
         imageSize: document.getElementById('imageSize'),
         detectedCount: document.getElementById('detectedCount'),
-        
+
         // Results
         resultsBody: document.getElementById('resultsBody'),
         batchResultsPanel: document.getElementById('batchResultsPanel'),
         batchResultsList: document.getElementById('batchResultsList'),
-        
+
         // Edit Panel
         frameEditPanel: document.getElementById('frameEditPanel'),
         editPanelTitle: document.getElementById('editPanelTitle'),
@@ -79,7 +79,7 @@
         btnEditDone: document.getElementById('btnEditDone'),
         btnEditDelete: document.getElementById('btnEditDelete'),
         btnEditAdd: document.getElementById('btnEditAdd'),
-        
+
         // Background
         particles: document.getElementById('particles')
     };
@@ -107,6 +107,21 @@
         frameIndex: -1
     };
 
+    // Zoom & Pan state
+    let zoom = {
+        scale: 1,
+        panX: 0,
+        panY: 0,
+        isPanning: false,
+        panStartX: 0,
+        panStartY: 0,
+        panOriginX: 0,
+        panOriginY: 0,
+        MIN_SCALE: 0.5,
+        MAX_SCALE: 10,
+        spaceHeld: false // Track if Space key is being held for panning
+    };
+
     const detector = new FrameDetector();
 
     // ==============================
@@ -115,6 +130,44 @@
     function init() {
         createParticles();
         bindEvents();
+
+        // Listen for resetZoom custom event from button
+        document.addEventListener('resetZoom', resetZoom);
+
+        // Keyboard shortcuts
+        document.addEventListener('keydown', function (e) {
+            // Ctrl+0 to reset zoom
+            if (e.ctrlKey && e.key === '0') {
+                e.preventDefault();
+                resetZoom();
+            }
+
+            // Space key for panning mode
+            if (e.code === 'Space' && !e.repeat) {
+                // Don't activate if user is typing in an input/textarea
+                const tag = document.activeElement?.tagName;
+                if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+                e.preventDefault();
+                zoom.spaceHeld = true;
+                dom.canvasWrapper.classList.add('space-pan-mode');
+                // Lock page scroll while panning
+                document.documentElement.style.overflow = 'hidden';
+                document.body.style.overflow = 'hidden';
+            }
+        });
+
+        document.addEventListener('keyup', function (e) {
+            if (e.code === 'Space') {
+                zoom.spaceHeld = false;
+                if (!zoom.isPanning) {
+                    dom.canvasWrapper.classList.remove('space-pan-mode');
+                    // Restore page scroll
+                    document.documentElement.style.overflow = '';
+                    document.body.style.overflow = '';
+                }
+            }
+        });
     }
 
     // ==============================
@@ -140,34 +193,34 @@
     // ==============================
     function bindEvents() {
         // File upload buttons - riêng biệt, không nằm trong drop zone
-        dom.btnUploadFolder.addEventListener('click', function(e) {
+        dom.btnUploadFolder.addEventListener('click', function (e) {
             e.preventDefault();
             dom.fileInput.click();
         });
-        
-        dom.btnUploadSingle.addEventListener('click', function(e) {
+
+        dom.btnUploadSingle.addEventListener('click', function (e) {
             e.preventDefault();
             dom.fileInputSingle.click();
         });
-        
+
         dom.fileInput.addEventListener('change', handleFolderSelect);
         dom.fileInputSingle.addEventListener('change', handleFileSelect);
-        
+
         // Drag and drop
         dom.dropZone.addEventListener('dragover', handleDragOver);
         dom.dropZone.addEventListener('dragleave', handleDragLeave);
         dom.dropZone.addEventListener('drop', handleDrop);
-        
+
         // Prevent default drag behavior on document
         document.addEventListener('dragover', e => e.preventDefault());
         document.addEventListener('drop', e => e.preventDefault());
-        
+
         // Controls
         dom.threshold.addEventListener('input', updateControlValues);
         dom.minArea.addEventListener('input', updateControlValues);
         dom.mergeDistance.addEventListener('input', updateControlValues);
         dom.padding.addEventListener('input', updateControlValues);
-        
+
         // Buttons
         dom.btnDetect.addEventListener('click', runDetection);
         dom.btnNewImage.addEventListener('click', handleNewImageClick);
@@ -176,23 +229,31 @@
         dom.btnCopyConfig.addEventListener('click', copyCurrentConfig);
         dom.btnExportAllConfigs.addEventListener('click', exportAllConfigs);
         dom.btnCopyAllConfigs.addEventListener('click', copyAllConfigs);
-        
+
         // Edit panel
         dom.btnEditDone.addEventListener('click', deselectFrame);
         dom.btnEditDelete.addEventListener('click', deleteSelectedFrame);
         dom.btnEditAdd.addEventListener('click', addNewFrame);
-        
+
         // Edit inputs — live update on change
         const editInputs = [dom.editX, dom.editY, dom.editW, dom.editH, dom.editAngle];
         editInputs.forEach(input => {
             input.addEventListener('input', applyEditValues);
         });
-        
+
         // Canvas drag interactions
         dom.resultCanvas.addEventListener('mousedown', onCanvasMouseDown);
         document.addEventListener('mousemove', onCanvasMouseMove);
         document.addEventListener('mouseup', onCanvasMouseUp);
-        
+
+        // Zoom with Ctrl + mouse wheel
+        dom.canvasWrapper.addEventListener('wheel', onCanvasWheel, { passive: false });
+
+        // Pan with middle mouse button or when zoomed
+        dom.canvasWrapper.addEventListener('mousedown', onPanMouseDown);
+        document.addEventListener('mousemove', onPanMouseMove);
+        document.addEventListener('mouseup', onPanMouseUp);
+
         // Tabs
         document.querySelectorAll('.tab-btn').forEach(btn => {
             btn.addEventListener('click', () => switchTab(btn.dataset.tab));
@@ -215,10 +276,10 @@
     function handleDrop(e) {
         e.preventDefault();
         dom.dropZone.classList.remove('drag-over');
-        
+
         const items = e.dataTransfer.items;
         const files = [];
-        
+
         if (items) {
             for (let i = 0; i < items.length; i++) {
                 const item = items[i];
@@ -230,7 +291,7 @@
                 }
             }
         }
-        
+
         if (files.length > 1) {
             loadMultipleImages(files);
         } else if (files.length === 1) {
@@ -241,7 +302,7 @@
     function handleFolderSelect(e) {
         const files = Array.from(e.target.files).filter(f => f.type.startsWith('image/'));
         e.target.value = ''; // Reset input để có thể chọn lại cùng folder
-        
+
         if (files.length > 0) {
             loadMultipleImages(files);
         }
@@ -250,7 +311,7 @@
     function handleFileSelect(e) {
         const file = e.target.files[0];
         e.target.value = ''; // Reset input để có thể chọn lại cùng file
-        
+
         if (file && file.type.startsWith('image/')) {
             loadImage(file);
         }
@@ -258,10 +319,11 @@
 
     function loadImage(file) {
         if (state.isProcessing) return;
-        
+
         state.isProcessing = true;
         state.batchMode = false;
         state.viewingBatchItem = false;
+        resetZoom();
         const reader = new FileReader();
         reader.onload = function (e) {
             const img = new Image();
@@ -275,12 +337,12 @@
                 updateNewImageButton();
                 state.isProcessing = false;
             };
-            img.onerror = function() {
+            img.onerror = function () {
                 state.isProcessing = false;
             };
             img.src = e.target.result;
         };
-        reader.onerror = function() {
+        reader.onerror = function () {
             state.isProcessing = false;
         };
         reader.readAsDataURL(file);
@@ -288,19 +350,19 @@
 
     function loadMultipleImages(files) {
         if (state.isProcessing) return;
-        
+
         state.isProcessing = true;
         state.batchMode = true;
         state.batchResults = [];
         state.viewingBatchItem = false;
         showProcessingSection(true);
-        
+
         dom.canvasOverlay.classList.remove('hidden');
         dom.btnDetect.innerHTML = `
             <div class="spinner" style="width:18px;height:18px;border-width:2px;"></div>
             Đang xử lý ${files.length} ảnh...
         `;
-        
+
         let processed = 0;
         files.forEach((file, index) => {
             const reader = new FileReader();
@@ -314,28 +376,28 @@
                         padding: parseInt(dom.padding.value),
                         mode: dom.detectionMode.value
                     };
-                    
+
                     const result = detector.detect(img, params);
                     const config = generateConfig(result.boxes);
-                    
+
                     state.batchResults.push({
                         filename: file.name,
                         image: img,
                         result: result,
                         config: config
                     });
-                    
+
                     processed++;
                     dom.btnDetect.innerHTML = `
                         <div class="spinner" style="width:18px;height:18px;border-width:2px;"></div>
                         Đang xử lý ${processed}/${files.length} ảnh...
                     `;
-                    
+
                     if (processed === files.length) {
                         finishBatchProcessing();
                     }
                 };
-                img.onerror = function() {
+                img.onerror = function () {
                     processed++;
                     if (processed === files.length) {
                         finishBatchProcessing();
@@ -343,7 +405,7 @@
                 };
                 img.src = e.target.result;
             };
-            reader.onerror = function() {
+            reader.onerror = function () {
                 processed++;
                 if (processed === files.length) {
                     finishBatchProcessing();
@@ -363,7 +425,7 @@
             </svg>
             Phát hiện khung
         `;
-        
+
         updateNewImageButton();
         displayBatchResults();
     }
@@ -380,40 +442,40 @@
             resetToUpload();
         }
     }
-    
+
     function returnToBatchList() {
         state.viewingBatchItem = false;
-        
+
         // Hide single result panel, show batch panel
         document.getElementById('resultsPanel').classList.add('hidden');
         dom.batchResultsPanel.classList.remove('hidden');
-        
+
         // Update button text
         updateNewImageButton();
-        
+
         showNotification('📋 Quay lại danh sách batch');
     }
-    
+
     function updateNewImageButton() {
-        const btnText = state.viewingBatchItem && state.batchResults.length > 0 
-            ? '⬅️ Quay lại danh sách' 
+        const btnText = state.viewingBatchItem && state.batchResults.length > 0
+            ? '⬅️ Quay lại danh sách'
             : 'Ảnh mới';
-        
+
         dom.btnNewImage.innerHTML = `
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                ${state.viewingBatchItem && state.batchResults.length > 0 
-                    ? '<path d="M19 12H5M12 19l-7-7 7-7"/>' 
-                    : '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>'}
+                ${state.viewingBatchItem && state.batchResults.length > 0
+                ? '<path d="M19 12H5M12 19l-7-7 7-7"/>'
+                : '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>'}
             </svg>
             ${btnText}
         `;
     }
-    
+
     function showProcessingSection(batchMode = false) {
         dom.uploadSection.classList.add('hidden');
         dom.processingSection.classList.remove('hidden');
-        
+
         if (batchMode) {
             dom.batchResultsPanel.classList.remove('hidden');
             document.getElementById('resultsPanel').classList.add('hidden');
@@ -436,6 +498,7 @@
         dom.fileInputSingle.value = '';
         clearResults();
         updateNewImageButton();
+        resetZoom();
     }
 
     function updateControlValues() {
@@ -448,7 +511,7 @@
     // ==============================
     // Canvas Drawing
     // ==============================
-    
+
     /**
      * Draw a checkerboard pattern to indicate transparent areas
      * (like Photoshop's transparency grid)
@@ -463,75 +526,75 @@
             }
         }
     }
-    
+
     function drawOriginalImage() {
         if (!state.image) return;
-        
+
         const img = state.image;
         const w = img.naturalWidth || img.width;
         const h = img.naturalHeight || img.height;
-        
+
         // Original canvas
         dom.originalCanvas.width = w;
         dom.originalCanvas.height = h;
         const origCtx = dom.originalCanvas.getContext('2d');
         drawCheckerboard(origCtx, w, h);
         origCtx.drawImage(img, 0, 0);
-        
+
         // Result canvas (initially just the image)
         dom.resultCanvas.width = w;
         dom.resultCanvas.height = h;
         const resCtx = dom.resultCanvas.getContext('2d');
         drawCheckerboard(resCtx, w, h);
         resCtx.drawImage(img, 0, 0);
-        
+
         // Update info
         dom.imageSize.textContent = `${w} × ${h} px`;
     }
 
     function drawDetectionResults(result) {
         const { boxes, binaryImageData, imageWidth, imageHeight } = result;
-        
+
         // Draw binary canvas
         dom.binaryCanvas.width = imageWidth;
         dom.binaryCanvas.height = imageHeight;
         const binCtx = dom.binaryCanvas.getContext('2d');
         binCtx.putImageData(binaryImageData, 0, 0);
-        
+
         // Draw result canvas with bounding boxes
         dom.resultCanvas.width = imageWidth;
         dom.resultCanvas.height = imageHeight;
         const resCtx = dom.resultCanvas.getContext('2d');
         drawCheckerboard(resCtx, imageWidth, imageHeight);
         resCtx.drawImage(state.image, 0, 0);
-        
+
         // Draw boxes
         const lineWidth = Math.max(2, Math.min(4, imageWidth / 200));
         const fontSize = Math.max(12, Math.min(24, imageWidth / 30));
-        
+
         boxes.forEach((box, i) => {
             const color = BOX_COLORS[i % BOX_COLORS.length];
             resCtx.strokeStyle = color;
             resCtx.lineWidth = lineWidth;
             resCtx.setLineDash([]);
-            
+
             if (box.rotatedRect) {
                 // === ROTATED RECTANGLE ===
                 const rr = box.rotatedRect;
                 const hw = rr.width / 2;
                 const hh = rr.height / 2;
                 const cornerLen = Math.min(20, rr.width / 4, rr.height / 4);
-                
+
                 resCtx.save();
                 resCtx.translate(rr.cx, rr.cy);
                 resCtx.rotate(rr.angle);
-                
+
                 // Draw main rectangle
                 resCtx.strokeRect(-hw, -hh, rr.width, rr.height);
-                
+
                 // Draw corner accents
                 resCtx.lineWidth = lineWidth * 1.5;
-                
+
                 // Top-left
                 resCtx.beginPath();
                 resCtx.moveTo(-hw, -hh + cornerLen);
@@ -556,21 +619,21 @@
                 resCtx.lineTo(hw, hh);
                 resCtx.lineTo(hw, hh - cornerLen);
                 resCtx.stroke();
-                
+
                 // Semi-transparent fill (rotated)
                 resCtx.fillStyle = color;
                 resCtx.globalAlpha = 0.06;
                 resCtx.fillRect(-hw, -hh, rr.width, rr.height);
                 resCtx.globalAlpha = 1;
-                
+
                 resCtx.restore();
-                
+
                 // Draw label at the rotated top-left corner (un-rotated text for readability)
                 const cosA = Math.cos(rr.angle);
                 const sinA = Math.sin(rr.angle);
                 const labelX = rr.cx + (-hw * cosA - (-hh) * sinA);
                 const labelY = rr.cy + (-hw * sinA + (-hh) * cosA);
-                
+
                 const label = `#${i + 1}`;
                 resCtx.font = `bold ${fontSize}px Inter, sans-serif`;
                 const metrics = resCtx.measureText(label);
@@ -578,7 +641,7 @@
                 const labelPadY = 4;
                 const labelW = metrics.width + labelPadX * 2;
                 const labelH = fontSize + labelPadY * 2;
-                
+
                 resCtx.fillStyle = color;
                 resCtx.globalAlpha = 0.9;
                 const lyAdj = labelY - labelH - 2 < 0 ? labelY + 2 : labelY - labelH - 2;
@@ -588,15 +651,15 @@
                 resCtx.fillStyle = '#ffffff';
                 resCtx.textBaseline = 'top';
                 resCtx.fillText(label, labelX + labelPadX, lyAdj + labelPadY);
-                
+
             } else {
                 // === AXIS-ALIGNED RECTANGLE ===
                 resCtx.strokeRect(box.x, box.y, box.width, box.height);
-                
+
                 // Draw corner accents
                 const cornerLen = Math.min(20, box.width / 4, box.height / 4);
                 resCtx.lineWidth = lineWidth * 1.5;
-                
+
                 // Top-left corner
                 resCtx.beginPath();
                 resCtx.moveTo(box.x, box.y + cornerLen);
@@ -621,7 +684,7 @@
                 resCtx.lineTo(box.x + box.width, box.y + box.height);
                 resCtx.lineTo(box.x + box.width, box.y + box.height - cornerLen);
                 resCtx.stroke();
-                
+
                 // Draw label background
                 const label = `#${i + 1}`;
                 resCtx.font = `bold ${fontSize}px Inter, sans-serif`;
@@ -630,7 +693,7 @@
                 const labelPadY = 4;
                 const labelW = metrics.width + labelPadX * 2;
                 const labelH = fontSize + labelPadY * 2;
-                
+
                 resCtx.fillStyle = color;
                 resCtx.globalAlpha = 0.9;
                 const lx = box.x;
@@ -642,7 +705,7 @@
                 resCtx.fillStyle = '#ffffff';
                 resCtx.textBaseline = 'top';
                 resCtx.fillText(label, lx + labelPadX, lyAdjusted + labelPadY);
-                
+
                 // Semi-transparent fill
                 resCtx.fillStyle = color;
                 resCtx.globalAlpha = 0.06;
@@ -650,16 +713,16 @@
                 resCtx.globalAlpha = 1;
             }
         });
-        
+
         // Draw selection highlight with interactive handles
         if (state.selectedFrameIndex >= 0 && state.selectedFrameIndex < boxes.length) {
             const selBox = boxes[state.selectedFrameIndex];
             const selColor = BOX_COLORS[state.selectedFrameIndex % BOX_COLORS.length];
             const hlWidth = lineWidth * 2;
             const handleR = Math.max(6, Math.min(10, imageWidth / 120));
-            
+
             resCtx.setLineDash([8, 6]);
-            
+
             const drawHandle = (x, y) => {
                 resCtx.beginPath();
                 resCtx.arc(x, y, handleR, 0, Math.PI * 2);
@@ -671,16 +734,16 @@
                 resCtx.stroke();
                 resCtx.setLineDash([8, 6]);
             };
-            
+
             if (selBox.rotatedRect) {
                 const rr = selBox.rotatedRect;
                 const hw = rr.width / 2;
                 const hh = rr.height / 2;
-                
+
                 resCtx.save();
                 resCtx.translate(rr.cx, rr.cy);
                 resCtx.rotate(rr.angle);
-                
+
                 // Dashed border
                 resCtx.strokeStyle = 'rgba(255,255,255,0.5)';
                 resCtx.lineWidth = hlWidth + 2;
@@ -688,14 +751,14 @@
                 resCtx.strokeStyle = selColor;
                 resCtx.lineWidth = hlWidth;
                 resCtx.strokeRect(-hw, -hh, rr.width, rr.height);
-                
+
                 // Corner handles
                 resCtx.setLineDash([]);
                 drawHandle(-hw, -hh);
                 drawHandle(hw, -hh);
                 drawHandle(-hw, hh);
                 drawHandle(hw, hh);
-                
+
                 // Rotation handle (above top center)
                 const rotHandleY = -hh - 30;
                 resCtx.beginPath();
@@ -704,7 +767,7 @@
                 resCtx.strokeStyle = selColor;
                 resCtx.lineWidth = 2;
                 resCtx.stroke();
-                
+
                 resCtx.beginPath();
                 resCtx.arc(0, rotHandleY, handleR, 0, Math.PI * 2);
                 resCtx.fillStyle = '#a855f7';
@@ -712,19 +775,19 @@
                 resCtx.strokeStyle = '#fff';
                 resCtx.lineWidth = 2;
                 resCtx.stroke();
-                
+
                 // Rotation icon (↻)
                 resCtx.fillStyle = '#fff';
                 resCtx.font = `bold ${handleR}px sans-serif`;
                 resCtx.textAlign = 'center';
                 resCtx.textBaseline = 'middle';
                 resCtx.fillText('↻', 0, rotHandleY);
-                
+
                 resCtx.restore();
             } else {
                 const x1 = selBox.x, y1 = selBox.y;
                 const x2 = selBox.x + selBox.width, y2 = selBox.y + selBox.height;
-                
+
                 // Dashed border
                 resCtx.strokeStyle = 'rgba(255,255,255,0.5)';
                 resCtx.lineWidth = hlWidth + 2;
@@ -732,14 +795,14 @@
                 resCtx.strokeStyle = selColor;
                 resCtx.lineWidth = hlWidth;
                 resCtx.strokeRect(x1, y1, selBox.width, selBox.height);
-                
+
                 // Corner handles
                 resCtx.setLineDash([]);
                 drawHandle(x1, y1);
                 drawHandle(x2, y1);
                 drawHandle(x1, y2);
                 drawHandle(x2, y2);
-                
+
                 // Rotation handle
                 const rotY = y1 - 30;
                 const midX = (x1 + x2) / 2;
@@ -749,7 +812,7 @@
                 resCtx.strokeStyle = selColor;
                 resCtx.lineWidth = 2;
                 resCtx.stroke();
-                
+
                 resCtx.beginPath();
                 resCtx.arc(midX, rotY, handleR, 0, Math.PI * 2);
                 resCtx.fillStyle = '#a855f7';
@@ -757,17 +820,17 @@
                 resCtx.strokeStyle = '#fff';
                 resCtx.lineWidth = 2;
                 resCtx.stroke();
-                
+
                 resCtx.fillStyle = '#fff';
                 resCtx.font = `bold ${handleR}px sans-serif`;
                 resCtx.textAlign = 'center';
                 resCtx.textBaseline = 'middle';
                 resCtx.fillText('↻', midX, rotY);
             }
-            
+
             resCtx.setLineDash([]);
         }
-        
+
         // Update info
         dom.detectedCount.textContent = `${boxes.length} khung phát hiện`;
     }
@@ -792,15 +855,15 @@
     function createThumbnailWithBoxes(image, boxes, maxSize = 300) {
         const canvas = document.createElement('canvas');
         const ctx = canvas.getContext('2d');
-        
+
         const scale = Math.min(maxSize / image.width, maxSize / image.height);
         canvas.width = image.width * scale;
         canvas.height = image.height * scale;
-        
+
         // Draw checkerboard + image
         drawCheckerboard(ctx, canvas.width, canvas.height, Math.max(4, Math.round(Math.min(canvas.width, canvas.height) / 40)));
         ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-        
+
         // Draw boxes
         boxes.forEach((box, i) => {
             const color = BOX_COLORS[i % BOX_COLORS.length];
@@ -810,11 +873,11 @@
                 width: box.width * scale,
                 height: box.height * scale
             };
-            
+
             ctx.strokeStyle = color;
             ctx.lineWidth = 2;
             ctx.strokeRect(scaledBox.x, scaledBox.y, scaledBox.width, scaledBox.height);
-            
+
             // Label
             const label = `#${i + 1}`;
             ctx.font = 'bold 10px Inter, sans-serif';
@@ -828,7 +891,7 @@
             ctx.textBaseline = 'top';
             ctx.fillText(label, scaledBox.x + 4, scaledBox.y - 14);
         });
-        
+
         return canvas.toDataURL();
     }
 
@@ -837,12 +900,12 @@
     // ==============================
     function switchTab(tabName) {
         state.activeTab = tabName;
-        
+
         // Update tab buttons
         document.querySelectorAll('.tab-btn').forEach(btn => {
             btn.classList.toggle('active', btn.dataset.tab === tabName);
         });
-        
+
         // Show/hide canvases
         dom.resultCanvas.classList.toggle('hidden', tabName !== 'result');
         dom.originalCanvas.classList.toggle('hidden', tabName !== 'original');
@@ -854,7 +917,7 @@
     // ==============================
     function runDetection() {
         if (!state.image) return;
-        
+
         // Show loading
         dom.canvasOverlay.classList.remove('hidden');
         dom.btnDetect.classList.add('processing');
@@ -862,7 +925,7 @@
             <div class="spinner" style="width:18px;height:18px;border-width:2px;"></div>
             Đang xử lý...
         `;
-        
+
         // Use requestAnimationFrame to allow UI to update before heavy processing
         requestAnimationFrame(() => {
             setTimeout(() => {
@@ -874,16 +937,16 @@
                         padding: parseInt(dom.padding.value),
                         mode: dom.detectionMode.value
                     };
-                    
+
                     const result = detector.detect(state.image, params);
                     state.detectionResult = result;
-                    
+
                     // Draw results
                     drawDetectionResults(result);
-                    
+
                     // Update table
                     updateResultsTable(result.boxes);
-                    
+
                     // Switch to result tab
                     switchTab('result');
                 } catch (err) {
@@ -917,7 +980,7 @@
             `;
             return;
         }
-        
+
         dom.resultsBody.innerHTML = boxes.map((box, i) => {
             const color = BOX_COLORS[i % BOX_COLORS.length];
             const angleDeg = box.rotatedRect ? (box.rotatedRect.angle * 180 / Math.PI).toFixed(1) + '°' : '0°';
@@ -927,8 +990,8 @@
                     <td>
                         <span class="row-index" style="background: ${color}">${i + 1}</span>
                     </td>
-                    <td>${Math.round(box.rotatedRect ? box.rotatedRect.cx - box.rotatedRect.width/2 : box.x)}</td>
-                    <td>${Math.round(box.rotatedRect ? box.rotatedRect.cy - box.rotatedRect.height/2 : box.y)}</td>
+                    <td>${Math.round(box.rotatedRect ? box.rotatedRect.cx - box.rotatedRect.width / 2 : box.x)}</td>
+                    <td>${Math.round(box.rotatedRect ? box.rotatedRect.cy - box.rotatedRect.height / 2 : box.y)}</td>
                     <td>${Math.round(box.rotatedRect ? box.rotatedRect.width : box.width)}</td>
                     <td>${Math.round(box.rotatedRect ? box.rotatedRect.height : box.height)}</td>
                     <td>${angleDeg}</td>
@@ -936,20 +999,20 @@
                 </tr>
             `;
         }).join('');
-        
+
         // Bind row click events
         dom.resultsBody.querySelectorAll('tr[data-frame-index]').forEach(row => {
-            row.addEventListener('click', function(e) {
+            row.addEventListener('click', function (e) {
                 // Don't trigger if clicking the edit button itself
                 if (e.target.classList.contains('btn-edit-row')) return;
                 const idx = parseInt(this.dataset.frameIndex);
                 selectFrame(idx);
             });
         });
-        
+
         // Bind edit button click
         dom.resultsBody.querySelectorAll('.btn-edit-row').forEach(btn => {
-            btn.addEventListener('click', function() {
+            btn.addEventListener('click', function () {
                 const idx = parseInt(this.dataset.index);
                 selectFrame(idx);
             });
@@ -972,13 +1035,13 @@
     // ==============================
     function selectFrame(index) {
         if (!state.detectionResult || index < 0 || index >= state.detectionResult.boxes.length) return;
-        
+
         state.selectedFrameIndex = index;
         const box = state.detectionResult.boxes[index];
-        
+
         // Update edit panel title
         dom.editPanelTitle.textContent = `✏️ Chỉnh khung #${index + 1}`;
-        
+
         // Fill edit inputs
         if (box.rotatedRect) {
             dom.editX.value = Math.round(box.rotatedRect.cx - box.rotatedRect.width / 2);
@@ -993,38 +1056,38 @@
             dom.editH.value = Math.round(box.height);
             dom.editAngle.value = 0;
         }
-        
+
         // Show edit panel
         dom.frameEditPanel.classList.remove('hidden');
-        
+
         // Highlight selected row
         dom.resultsBody.querySelectorAll('tr').forEach(row => row.classList.remove('selected-row'));
         const selectedRow = dom.resultsBody.querySelector(`tr[data-frame-index="${index}"]`);
         if (selectedRow) selectedRow.classList.add('selected-row');
-        
+
         // Redraw canvas with selection highlight
         drawDetectionResults(state.detectionResult);
-        
+
         // Switch to result tab to see changes
         switchTab('result');
     }
-    
+
     function deselectFrame() {
         state.selectedFrameIndex = -1;
         dom.frameEditPanel.classList.add('hidden');
-        
+
         // Remove row highlights
         dom.resultsBody.querySelectorAll('tr').forEach(row => row.classList.remove('selected-row'));
-        
+
         // Redraw without highlight
         if (state.detectionResult) {
             drawDetectionResults(state.detectionResult);
         }
     }
-    
+
     function applyEditValues() {
         if (state.selectedFrameIndex < 0 || !state.detectionResult) return;
-        
+
         const box = state.detectionResult.boxes[state.selectedFrameIndex];
         const x = parseInt(dom.editX.value) || 0;
         const y = parseInt(dom.editY.value) || 0;
@@ -1032,7 +1095,7 @@
         const h = Math.max(1, parseInt(dom.editH.value) || 1);
         const angleDeg = parseFloat(dom.editAngle.value) || 0;
         const angleRad = angleDeg * Math.PI / 180;
-        
+
         if (Math.abs(angleDeg) > 0.5) {
             // Use rotated rect
             box.rotatedRect = {
@@ -1059,15 +1122,15 @@
             box.width = w;
             box.height = h;
         }
-        
+
         // Redraw
         drawDetectionResults(state.detectionResult);
         updateResultsTable(state.detectionResult.boxes);
     }
-    
+
     function deleteSelectedFrame() {
         if (state.selectedFrameIndex < 0 || !state.detectionResult) return;
-        
+
         const idx = state.selectedFrameIndex;
         state.detectionResult.boxes.splice(idx, 1);
         deselectFrame();
@@ -1076,10 +1139,10 @@
         dom.detectedCount.textContent = `${state.detectionResult.boxes.length} khung phát hiện`;
         showNotification(`🗑️ Đã xóa khung #${idx + 1}`);
     }
-    
+
     function addNewFrame() {
         if (!state.detectionResult) return;
-        
+
         const imgW = state.detectionResult.imageWidth;
         const imgH = state.detectionResult.imageHeight;
         const newBox = {
@@ -1089,12 +1152,12 @@
             height: Math.round(imgH * 0.4),
             pixelCount: 0
         };
-        
+
         state.detectionResult.boxes.push(newBox);
         drawDetectionResults(state.detectionResult);
         updateResultsTable(state.detectionResult.boxes);
         dom.detectedCount.textContent = `${state.detectionResult.boxes.length} khung phát hiện`;
-        
+
         // Select the newly added frame
         selectFrame(state.detectionResult.boxes.length - 1);
         showNotification('➕ Đã thêm khung mới — chỉnh vị trí bên dưới');
@@ -1190,6 +1253,9 @@
     }
 
     function onCanvasMouseDown(e) {
+        // Skip frame interaction when Space is held (panning mode)
+        if (zoom.spaceHeld) return;
+
         if (!state.detectionResult || state.activeTab !== 'result') return;
 
         const coords = getCanvasCoords(e);
@@ -1219,9 +1285,9 @@
             // Only update cursor on hover
             if (!state.detectionResult || state.activeTab !== 'result') return;
             const rect = dom.resultCanvas.getBoundingClientRect();
-            if (e.clientX < rect.left || e.clientX > rect.right || 
+            if (e.clientX < rect.left || e.clientX > rect.right ||
                 e.clientY < rect.top || e.clientY > rect.bottom) return;
-                
+
             const coords = getCanvasCoords(e);
             const hit = hitTestFrames(coords.x, coords.y);
             if (!hit) {
@@ -1378,6 +1444,97 @@
     }
 
     // ==============================
+    // Zoom & Pan
+    // ==============================
+    function applyZoomTransform() {
+        const inner = dom.canvasWrapper.querySelector('.canvas-inner');
+        if (!inner) return;
+        inner.style.transform = `translate(${zoom.panX}px, ${zoom.panY}px) scale(${zoom.scale})`;
+        inner.style.transformOrigin = 'center center';
+
+        // Update zoom indicator
+        const zoomIndicator = document.getElementById('zoomIndicator');
+        if (zoomIndicator) {
+            const pct = Math.round(zoom.scale * 100);
+            zoomIndicator.textContent = pct + '%';
+            zoomIndicator.classList.toggle('zoom-active', zoom.scale !== 1);
+        }
+
+        // Show/hide reset button
+        const resetBtn = document.getElementById('btnResetZoom');
+        if (resetBtn) {
+            resetBtn.classList.toggle('hidden', zoom.scale === 1 && zoom.panX === 0 && zoom.panY === 0);
+        }
+    }
+
+    function resetZoom() {
+        zoom.scale = 1;
+        zoom.panX = 0;
+        zoom.panY = 0;
+        applyZoomTransform();
+    }
+
+    function onCanvasWheel(e) {
+        if (!e.ctrlKey) return;
+        e.preventDefault();
+
+        const wrapperRect = dom.canvasWrapper.getBoundingClientRect();
+        // Mouse position relative to wrapper center
+        const mx = e.clientX - wrapperRect.left - wrapperRect.width / 2;
+        const my = e.clientY - wrapperRect.top - wrapperRect.height / 2;
+
+        const oldScale = zoom.scale;
+        const zoomFactor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+        let newScale = oldScale * zoomFactor;
+        newScale = Math.max(zoom.MIN_SCALE, Math.min(zoom.MAX_SCALE, newScale));
+
+        // Zoom toward mouse cursor
+        // P_screen = P_content * scale + pan + center
+        // We want the point under the mouse to stay fixed:
+        // (mx - panX) / oldScale == (mx - newPanX) / newScale
+        zoom.panX = mx - (mx - zoom.panX) * (newScale / oldScale);
+        zoom.panY = my - (my - zoom.panY) * (newScale / oldScale);
+        zoom.scale = newScale;
+
+        applyZoomTransform();
+    }
+
+    function onPanMouseDown(e) {
+        // Middle mouse button, Ctrl+Left click, or Space+Left click for panning
+        if (e.button === 1 || (e.button === 0 && e.ctrlKey && zoom.scale > 1) || (e.button === 0 && zoom.spaceHeld)) {
+            e.preventDefault();
+            e.stopPropagation();
+            zoom.isPanning = true;
+            zoom.panStartX = e.clientX;
+            zoom.panStartY = e.clientY;
+            zoom.panOriginX = zoom.panX;
+            zoom.panOriginY = zoom.panY;
+            dom.canvasWrapper.classList.add('space-pan-active');
+        }
+    }
+
+    function onPanMouseMove(e) {
+        if (!zoom.isPanning) return;
+        e.preventDefault();
+        zoom.panX = zoom.panOriginX + (e.clientX - zoom.panStartX);
+        zoom.panY = zoom.panOriginY + (e.clientY - zoom.panStartY);
+        applyZoomTransform();
+    }
+
+    function onPanMouseUp(e) {
+        if (zoom.isPanning) {
+            zoom.isPanning = false;
+            dom.canvasWrapper.classList.remove('space-pan-active');
+            if (!zoom.spaceHeld) {
+                dom.canvasWrapper.classList.remove('space-pan-mode');
+                // Restore page scroll
+                document.documentElement.style.overflow = '';
+                document.body.style.overflow = '';
+            }
+        }
+    }
+
+    // ==============================
     // Export Functions
     // ==============================
     function generateConfig(boxes) {
@@ -1395,10 +1552,10 @@
 
     function copyCurrentConfig() {
         if (!state.detectionResult) return;
-        
+
         const config = generateConfig(state.detectionResult.boxes);
         const configText = JSON.stringify(config, null, 2);
-        
+
         navigator.clipboard.writeText(configText).then(() => {
             showNotification('✅ Config đã được copy vào clipboard!');
         }).catch(err => {
@@ -1412,7 +1569,7 @@
             const boxCount = item.result.boxes.length;
             const configPreview = JSON.stringify(item.config, null, 2);
             const thumbnail = createThumbnailWithBoxes(item.image, item.result.boxes);
-            
+
             return `
                 <div class="batch-result-item" style="padding: 15px; margin-bottom: 15px; border: 1px solid rgba(99, 102, 241, 0.2); border-radius: 8px; background: rgba(255, 255, 255, 0.02);">
                     <div style="display: flex; gap: 15px; margin-bottom: 10px;">
@@ -1458,16 +1615,16 @@
                 </div>
             `;
         }).join('');
-        
+
         dom.batchResultsList.innerHTML = html;
-        
+
         // Copy config button
         document.querySelectorAll('.btn-copy-single').forEach(btn => {
-            btn.addEventListener('click', function() {
+            btn.addEventListener('click', function () {
                 const idx = parseInt(this.dataset.index);
                 const config = state.batchResults[idx].config;
                 const configText = JSON.stringify(config, null, 2);
-                
+
                 navigator.clipboard.writeText(configText).then(() => {
                     this.textContent = '✅ Copied!';
                     setTimeout(() => {
@@ -1476,55 +1633,55 @@
                 });
             });
         });
-        
+
         // View detail button + thumbnail click
         const viewDetailHandlers = document.querySelectorAll('.btn-view-detail, .batch-thumbnail');
         viewDetailHandlers.forEach(el => {
-            el.addEventListener('click', function() {
+            el.addEventListener('click', function () {
                 const idx = parseInt(this.dataset.index);
                 viewBatchItemDetail(idx);
             });
         });
     }
-    
+
     function viewBatchItemDetail(index) {
         const item = state.batchResults[index];
         if (!item) return;
-        
+
         // Mark as viewing batch item
         state.viewingBatchItem = true;
-        
+
         // Switch to single image mode temporarily
         state.image = item.image;
         state.detectionResult = item.result;
-        
+
         // Hide batch panel, show single result panel
         dom.batchResultsPanel.classList.add('hidden');
         document.getElementById('resultsPanel').classList.remove('hidden');
-        
+
         // Draw on canvas
         drawDetectionResults(item.result);
         updateResultsTable(item.result.boxes);
         switchTab('result');
-        
+
         // Update image size info
         dom.imageSize.textContent = `${item.result.imageWidth} × ${item.result.imageHeight} px`;
-        
+
         // Update button
         updateNewImageButton();
-        
+
         // Show notification
         showNotification(`📸 Đang xem: ${item.filename}`);
     }
 
     function exportAllConfigs() {
         if (state.batchResults.length === 0) return;
-        
+
         const allConfigs = {};
         state.batchResults.forEach(item => {
             allConfigs[item.filename] = item.config;
         });
-        
+
         downloadFile(
             JSON.stringify(allConfigs, null, 2),
             'all-configs.json',
@@ -1534,14 +1691,14 @@
 
     function copyAllConfigs() {
         if (state.batchResults.length === 0) return;
-        
+
         const allConfigs = {};
         state.batchResults.forEach(item => {
             allConfigs[item.filename] = item.config;
         });
-        
+
         const configText = JSON.stringify(allConfigs, null, 2);
-        
+
         navigator.clipboard.writeText(configText).then(() => {
             showNotification('✅ Tất cả configs đã được copy vào clipboard!');
         }).catch(err => {
@@ -1566,9 +1723,9 @@
             font-weight: 600;
             animation: slideIn 0.3s ease;
         `;
-        
+
         document.body.appendChild(notification);
-        
+
         setTimeout(() => {
             notification.style.animation = 'slideOut 0.3s ease';
             setTimeout(() => notification.remove(), 300);
@@ -1577,7 +1734,7 @@
 
     function exportJSON() {
         if (!state.detectionResult) return;
-        
+
         const data = {
             imageWidth: state.detectionResult.imageWidth,
             imageHeight: state.detectionResult.imageHeight,
@@ -1597,7 +1754,7 @@
             },
             exportedAt: new Date().toISOString()
         };
-        
+
         downloadFile(
             JSON.stringify(data, null, 2),
             'frame-detection-result.json',
@@ -1607,12 +1764,12 @@
 
     function exportCSV() {
         if (!state.detectionResult) return;
-        
+
         const header = 'ID,X,Y,Width,Height,Area\n';
-        const rows = state.detectionResult.boxes.map((box, i) => 
+        const rows = state.detectionResult.boxes.map((box, i) =>
             `${i + 1},${box.x},${box.y},${box.width},${box.height},${box.width * box.height}`
         ).join('\n');
-        
+
         downloadFile(header + rows, 'frame-detection-result.csv', 'text/csv');
     }
 
