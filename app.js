@@ -49,8 +49,16 @@
         btnExportJSON: document.getElementById('btnExportJSON'),
         btnExportCSV: document.getElementById('btnExportCSV'),
         btnCopyConfig: document.getElementById('btnCopyConfig'),
+        btnPasteConfig: document.getElementById('btnPasteConfig'),
         btnExportAllConfigs: document.getElementById('btnExportAllConfigs'),
         btnCopyAllConfigs: document.getElementById('btnCopyAllConfigs'),
+
+        // Import modal
+        importConfigModal: document.getElementById('importConfigModal'),
+        importConfigTextarea: document.getElementById('importConfigTextarea'),
+        btnApplyImport: document.getElementById('btnApplyImport'),
+        btnCancelImport: document.getElementById('btnCancelImport'),
+        btnCloseImportModal: document.getElementById('btnCloseImportModal'),
 
         // Canvas
         resultCanvas: document.getElementById('resultCanvas'),
@@ -79,6 +87,20 @@
         btnEditDone: document.getElementById('btnEditDone'),
         btnEditDelete: document.getElementById('btnEditDelete'),
         btnEditAdd: document.getElementById('btnEditAdd'),
+        btnEditAddText: document.getElementById('btnEditAddText'),
+
+        // Text editing
+        editTextContent: document.getElementById('editTextContent'),
+        editFontFamily: document.getElementById('editFontFamily'),
+        editFontSize: document.getElementById('editFontSize'),
+        editTextColor: document.getElementById('editTextColor'),
+        colorHexDisplay: document.getElementById('colorHexDisplay'),
+        btnBold: document.getElementById('btnBold'),
+        btnItalic: document.getElementById('btnItalic'),
+        btnAlignLeft: document.getElementById('btnAlignLeft'),
+        btnAlignCenter: document.getElementById('btnAlignCenter'),
+        btnAlignRight: document.getElementById('btnAlignRight'),
+        textConfigSection: document.getElementById('textConfigSection'),
 
         // Background
         particles: document.getElementById('particles')
@@ -227,18 +249,61 @@
         dom.btnExportJSON.addEventListener('click', exportJSON);
         dom.btnExportCSV.addEventListener('click', exportCSV);
         dom.btnCopyConfig.addEventListener('click', copyCurrentConfig);
+        dom.btnPasteConfig.addEventListener('click', openImportModal);
         dom.btnExportAllConfigs.addEventListener('click', exportAllConfigs);
         dom.btnCopyAllConfigs.addEventListener('click', copyAllConfigs);
+
+        // Import modal
+        dom.btnApplyImport.addEventListener('click', applyImportConfig);
+        dom.btnCancelImport.addEventListener('click', closeImportModal);
+        dom.btnCloseImportModal.addEventListener('click', closeImportModal);
+        dom.importConfigModal.addEventListener('click', function(e) {
+            if (e.target === this) closeImportModal();
+        });
 
         // Edit panel
         dom.btnEditDone.addEventListener('click', deselectFrame);
         dom.btnEditDelete.addEventListener('click', deleteSelectedFrame);
         dom.btnEditAdd.addEventListener('click', addNewFrame);
+        dom.btnEditAddText.addEventListener('click', addNewTextFrame);
 
         // Edit inputs — live update on change
         const editInputs = [dom.editX, dom.editY, dom.editW, dom.editH, dom.editAngle];
         editInputs.forEach(input => {
             input.addEventListener('input', applyEditValues);
+        });
+
+        // Text edit inputs — live update
+        const textInputs = [dom.editTextContent, dom.editFontFamily, dom.editFontSize, dom.editTextColor];
+        textInputs.forEach(input => {
+            input.addEventListener('input', applyTextValues);
+        });
+        dom.editFontFamily.addEventListener('change', applyTextValues);
+
+        // Color hex display sync
+        dom.editTextColor.addEventListener('input', function() {
+            dom.colorHexDisplay.textContent = this.value;
+        });
+
+        // Bold / Italic toggles
+        dom.btnBold.addEventListener('click', function() {
+            this.classList.toggle('active');
+            applyTextValues();
+        });
+        dom.btnItalic.addEventListener('click', function() {
+            this.classList.toggle('active');
+            applyTextValues();
+        });
+
+        // Horizontal alignment buttons
+        [dom.btnAlignLeft, dom.btnAlignCenter, dom.btnAlignRight].forEach(btn => {
+            btn.addEventListener('click', function() {
+                dom.btnAlignLeft.classList.remove('active');
+                dom.btnAlignCenter.classList.remove('active');
+                dom.btnAlignRight.classList.remove('active');
+                this.classList.add('active');
+                applyTextValues();
+            });
         });
 
         // Canvas drag interactions
@@ -576,7 +641,7 @@
             const color = BOX_COLORS[i % BOX_COLORS.length];
             resCtx.strokeStyle = color;
             resCtx.lineWidth = lineWidth;
-            resCtx.setLineDash([]);
+            resCtx.setLineDash(box.frameType === 'text' ? [8, 4] : []);
 
             if (box.rotatedRect) {
                 // === ROTATED RECTANGLE ===
@@ -634,7 +699,7 @@
                 const labelX = rr.cx + (-hw * cosA - (-hh) * sinA);
                 const labelY = rr.cy + (-hw * sinA + (-hh) * cosA);
 
-                const label = `#${i + 1}`;
+                const label = box.frameType === 'text' ? `T${i + 1}` : `#${i + 1}`;
                 resCtx.font = `bold ${fontSize}px Inter, sans-serif`;
                 const metrics = resCtx.measureText(label);
                 const labelPadX = 8;
@@ -686,7 +751,7 @@
                 resCtx.stroke();
 
                 // Draw label background
-                const label = `#${i + 1}`;
+                const label = box.frameType === 'text' ? `T${i + 1}` : `#${i + 1}`;
                 resCtx.font = `bold ${fontSize}px Inter, sans-serif`;
                 const metrics = resCtx.measureText(label);
                 const labelPadX = 8;
@@ -712,6 +777,116 @@
                 resCtx.fillRect(box.x, box.y, box.width, box.height);
                 resCtx.globalAlpha = 1;
             }
+        });
+
+        // Draw text inside each box
+        boxes.forEach((box, i) => {
+            const txt = box.text;
+            if (!txt || !txt.content) return;
+
+            resCtx.save();
+
+            const fontWeight = txt.bold ? 'bold' : 'normal';
+            const fontStyle = txt.italic ? 'italic' : 'normal';
+            const fontSize = txt.fontSize || 24;
+            const fontFamily = txt.fontFamily || 'Arial';
+            resCtx.font = `${fontStyle} ${fontWeight} ${fontSize}px ${fontFamily}, sans-serif`;
+            resCtx.fillStyle = txt.color || '#000000';
+            resCtx.globalAlpha = 1;
+
+            let bx, by, bw, bh, angle = 0;
+            if (box.rotatedRect) {
+                const rr = box.rotatedRect;
+                bx = rr.cx - rr.width / 2;
+                by = rr.cy - rr.height / 2;
+                bw = rr.width;
+                bh = rr.height;
+                angle = rr.angle;
+
+                resCtx.translate(rr.cx, rr.cy);
+                resCtx.rotate(angle);
+                resCtx.beginPath();
+                resCtx.rect(-bw / 2, -bh / 2, bw, bh);
+                resCtx.clip();
+            } else {
+                bx = box.x;
+                by = box.y;
+                bw = box.width;
+                bh = box.height;
+
+                resCtx.beginPath();
+                resCtx.rect(bx, by, bw, bh);
+                resCtx.clip();
+            }
+
+            // Calculate text position
+            const padding = 8;
+            const align = txt.align || 'left';
+
+            let tx, ty;
+
+            if (box.rotatedRect) {
+                // In rotated coordinate space (origin at center)
+                if (align === 'left') {
+                    resCtx.textAlign = 'left';
+                    tx = -bw / 2 + padding;
+                } else if (align === 'right') {
+                    resCtx.textAlign = 'right';
+                    tx = bw / 2 - padding;
+                } else {
+                    resCtx.textAlign = 'center';
+                    tx = 0;
+                }
+                resCtx.textBaseline = 'middle';
+                ty = 0;
+            } else {
+                if (align === 'left') {
+                    resCtx.textAlign = 'left';
+                    tx = bx + padding;
+                } else if (align === 'right') {
+                    resCtx.textAlign = 'right';
+                    tx = bx + bw - padding;
+                } else {
+                    resCtx.textAlign = 'center';
+                    tx = bx + bw / 2;
+                }
+                resCtx.textBaseline = 'middle';
+                ty = by + bh / 2;
+            }
+
+            // Word-wrap text
+            const maxWidth = bw - padding * 2;
+            const words = txt.content.split(' ');
+            const lines = [];
+            let currentLine = '';
+            for (const word of words) {
+                const testLine = currentLine ? currentLine + ' ' + word : word;
+                if (resCtx.measureText(testLine).width > maxWidth && currentLine) {
+                    lines.push(currentLine);
+                    currentLine = word;
+                } else {
+                    currentLine = testLine;
+                }
+            }
+            if (currentLine) lines.push(currentLine);
+
+            const lineHeight = fontSize * 1.3;
+            const totalTextHeight = lines.length * lineHeight;
+
+            // Adjust starting Y for multi-line (always middle)
+            let startY;
+            if (box.rotatedRect) {
+                startY = -totalTextHeight / 2 + lineHeight / 2;
+            } else {
+                startY = by + bh / 2 - totalTextHeight / 2 + lineHeight / 2;
+            }
+
+            resCtx.textBaseline = 'middle';
+            lines.forEach((line, li) => {
+                resCtx.fillText(line, tx, startY + li * lineHeight);
+            });
+
+            resCtx.restore();
         });
 
         // Draw selection highlight with interactive handles
@@ -988,7 +1163,7 @@
             return `
                 <tr class="row-highlight${isSelected ? ' selected-row' : ''}" style="animation-delay: ${i * 0.05}s" data-frame-index="${i}">
                     <td>
-                        <span class="row-index" style="background: ${color}">${i + 1}</span>
+                        <span class="row-index" style="background: ${color}">${i + 1}</span>${box.frameType === 'text' ? ' <span style="font-size:0.7rem" title="Text frame">🔤</span>' : ''}
                     </td>
                     <td>${Math.round(box.rotatedRect ? box.rotatedRect.cx - box.rotatedRect.width / 2 : box.x)}</td>
                     <td>${Math.round(box.rotatedRect ? box.rotatedRect.cy - box.rotatedRect.height / 2 : box.y)}</td>
@@ -1055,6 +1230,14 @@
             dom.editW.value = Math.round(box.width);
             dom.editH.value = Math.round(box.height);
             dom.editAngle.value = 0;
+        }
+
+        // Fill text editing fields & show/hide text config
+        if (box.frameType === 'text') {
+            dom.textConfigSection.classList.remove('hidden');
+            populateTextPanel(box);
+        } else {
+            dom.textConfigSection.classList.add('hidden');
         }
 
         // Show edit panel
@@ -1128,6 +1311,48 @@
         updateResultsTable(state.detectionResult.boxes);
     }
 
+    function applyTextValues() {
+        if (state.selectedFrameIndex < 0 || !state.detectionResult) return;
+
+        const box = state.detectionResult.boxes[state.selectedFrameIndex];
+        if (!box.text) box.text = {};
+
+        box.text.content = dom.editTextContent.value;
+        box.text.fontFamily = dom.editFontFamily.value;
+        box.text.fontSize = Math.max(8, parseInt(dom.editFontSize.value) || 24);
+        box.text.color = dom.editTextColor.value;
+        box.text.bold = dom.btnBold.classList.contains('active');
+        box.text.italic = dom.btnItalic.classList.contains('active');
+
+        // Get horizontal alignment from active button
+        if (dom.btnAlignRight.classList.contains('active')) box.text.align = 'right';
+        else if (dom.btnAlignCenter.classList.contains('active')) box.text.align = 'center';
+        else box.text.align = 'left';
+
+        box.text.vAlign = 'middle';
+
+        // Redraw
+        drawDetectionResults(state.detectionResult);
+    }
+
+    function populateTextPanel(box) {
+        const txt = box.text || {};
+        dom.editTextContent.value = txt.content || '';
+        dom.editFontFamily.value = txt.fontFamily || 'Arial';
+        dom.editFontSize.value = txt.fontSize || 24;
+        dom.editTextColor.value = txt.color || '#000000';
+        dom.colorHexDisplay.textContent = txt.color || '#000000';
+
+        // Bold / Italic
+        dom.btnBold.classList.toggle('active', !!txt.bold);
+        dom.btnItalic.classList.toggle('active', !!txt.italic);
+
+        // Horizontal alignment
+        dom.btnAlignLeft.classList.toggle('active', (txt.align || 'left') === 'left');
+        dom.btnAlignCenter.classList.toggle('active', txt.align === 'center');
+        dom.btnAlignRight.classList.toggle('active', txt.align === 'right');
+    }
+
     function deleteSelectedFrame() {
         if (state.selectedFrameIndex < 0 || !state.detectionResult) return;
 
@@ -1161,6 +1386,159 @@
         // Select the newly added frame
         selectFrame(state.detectionResult.boxes.length - 1);
         showNotification('➕ Đã thêm khung mới — chỉnh vị trí bên dưới');
+    }
+
+    function addNewTextFrame() {
+        if (!state.detectionResult) return;
+
+        const imgW = state.detectionResult.imageWidth;
+        const imgH = state.detectionResult.imageHeight;
+        const newBox = {
+            x: Math.round(imgW * 0.1),
+            y: Math.round(imgH * 0.1),
+            width: Math.round(imgW * 0.8),
+            height: Math.round(imgH * 0.15),
+            pixelCount: 0,
+            frameType: 'text',
+            text: {
+                content: 'Text here',
+                fontFamily: 'Playlist Script',
+                fontSize: Math.round(Math.min(imgW, imgH) * 0.06),
+                color: '#000000',
+                bold: false,
+                italic: false,
+                align: 'center',
+                vAlign: 'middle'
+            }
+        };
+
+        state.detectionResult.boxes.push(newBox);
+        drawDetectionResults(state.detectionResult);
+        updateResultsTable(state.detectionResult.boxes);
+        dom.detectedCount.textContent = `${state.detectionResult.boxes.length} khung phát hiện`;
+
+        selectFrame(state.detectionResult.boxes.length - 1);
+        showNotification('🔤 Đã thêm khung text — chỉnh nội dung bên dưới');
+    }
+
+    // ==============================
+    // Import Config
+    // ==============================
+    function openImportModal() {
+        dom.importConfigModal.classList.remove('hidden');
+        dom.importConfigTextarea.value = '';
+        dom.importConfigTextarea.focus();
+    }
+
+    function closeImportModal() {
+        dom.importConfigModal.classList.add('hidden');
+        dom.importConfigTextarea.value = '';
+    }
+
+    function applyImportConfig() {
+        const raw = dom.importConfigTextarea.value.trim();
+        if (!raw) {
+            showNotification('❌ Vui lòng dán config JSON');
+            return;
+        }
+
+        try {
+            const parsed = JSON.parse(raw);
+
+            // Support both { configs: { placeholders: [...] } } and { name: ..., configs: ... }
+            let placeholders;
+            if (parsed.configs && parsed.configs.placeholders) {
+                placeholders = parsed.configs.placeholders;
+            } else if (parsed.placeholders) {
+                placeholders = parsed.placeholders;
+            } else {
+                throw new Error('Config không hợp lệ: thiếu configs.placeholders');
+            }
+
+            if (!Array.isArray(placeholders) || placeholders.length === 0) {
+                throw new Error('Placeholders rỗng hoặc không hợp lệ');
+            }
+
+            // Ensure we have a detection result to add to
+            if (!state.detectionResult) {
+                // Create a minimal detection result if none exists
+                if (!state.image) {
+                    showNotification('❌ Vui lòng tải ảnh trước khi import config');
+                    return;
+                }
+                const w = state.image.naturalWidth || state.image.width;
+                const h = state.image.naturalHeight || state.image.height;
+                state.detectionResult = {
+                    boxes: [],
+                    binaryImageData: new ImageData(w, h),
+                    imageWidth: w,
+                    imageHeight: h,
+                    detectedMode: 'import'
+                };
+            }
+
+            // Replace all boxes with imported ones
+            const boxes = placeholders.map(p => {
+                const angleDeg = p.angle || 0;
+                const angleRad = angleDeg * Math.PI / 180;
+                const box = {
+                    x: p.x1 || 0,
+                    y: p.y1 || 0,
+                    width: p.w1 || 100,
+                    height: p.h1 || 100,
+                    pixelCount: 0
+                };
+
+                if (Math.abs(angleDeg) > 0.5) {
+                    const w = box.width;
+                    const h = box.height;
+                    box.rotatedRect = {
+                        cx: box.x + w / 2,
+                        cy: box.y + h / 2,
+                        width: w,
+                        height: h,
+                        angle: angleRad
+                    };
+                    // Update AABB
+                    const cosA = Math.abs(Math.cos(angleRad));
+                    const sinA = Math.abs(Math.sin(angleRad));
+                    box.width = Math.ceil(w * cosA + h * sinA);
+                    box.height = Math.ceil(w * sinA + h * cosA);
+                    box.x = Math.round(box.rotatedRect.cx - box.width / 2);
+                    box.y = Math.round(box.rotatedRect.cy - box.height / 2);
+                }
+
+                // Import text config if present
+                if (p.text) {
+                    box.frameType = 'text';
+                    box.text = {
+                        content: p.text.content || '',
+                        fontFamily: p.text.fontFamily || 'Arial',
+                        fontSize: p.text.fontSize || 24,
+                        color: p.text.color || '#000000',
+                        bold: !!p.text.bold,
+                        italic: !!p.text.italic,
+                        align: p.text.align || 'left',
+                        vAlign: p.text.vAlign || 'middle'
+                    };
+                }
+
+                return box;
+            });
+
+            state.detectionResult.boxes = boxes;
+            deselectFrame();
+            drawDetectionResults(state.detectionResult);
+            updateResultsTable(state.detectionResult.boxes);
+            dom.detectedCount.textContent = `${boxes.length} khung phát hiện`;
+
+            closeImportModal();
+            showNotification(`✅ Đã import ${boxes.length} khung từ config`);
+
+        } catch (err) {
+            console.error('Import config error:', err);
+            showNotification(`❌ Lỗi parse config: ${err.message}`);
+        }
     }
 
     // ==============================
@@ -1540,12 +1918,43 @@
     function generateConfig(boxes) {
         return {
             configs: {
-                placeholders: boxes.map(box => ({
-                    x1: box.x,
-                    y1: box.y,
-                    w1: box.width,
-                    h1: box.height
-                }))
+                placeholders: boxes.map(box => {
+                    let entry;
+                    if (box.rotatedRect) {
+                        const rr = box.rotatedRect;
+                        const angleDeg = parseFloat((rr.angle * 180 / Math.PI).toFixed(1));
+                        entry = {
+                            x1: Math.round(rr.cx - rr.width / 2),
+                            y1: Math.round(rr.cy - rr.height / 2),
+                            w1: Math.round(rr.width),
+                            h1: Math.round(rr.height),
+                            angle: angleDeg
+                        };
+                    } else {
+                        entry = {
+                            x1: box.x,
+                            y1: box.y,
+                            w1: box.width,
+                            h1: box.height,
+                            angle: 0
+                        };
+                    }
+
+                    // Include text config if present
+                    if (box.text && box.text.content) {
+                        entry.text = {
+                            content: box.text.content,
+                            fontFamily: box.text.fontFamily || 'Arial',
+                            fontSize: box.text.fontSize || 24,
+                            color: box.text.color || '#000000',
+                            bold: !!box.text.bold,
+                            italic: !!box.text.italic,
+                            align: box.text.align || 'left'
+                        };
+                    }
+
+                    return entry;
+                })
             }
         };
     }

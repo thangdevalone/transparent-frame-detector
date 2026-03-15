@@ -274,6 +274,14 @@
                                 </svg>
                                 Copy Config
                             </button>
+                            <button class="btn-export btn-import" id="btnPasteConfig" title="Dán config JSON">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                    stroke-width="2">
+                                    <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>
+                                    <rect x="8" y="2" width="8" height="4" rx="1" ry="1"/>
+                                </svg>
+                                Paste Config
+                            </button>
                         </div>
                     </div>
                     <div class="results-table-wrapper">
@@ -295,6 +303,16 @@
                                 </tr>
                             </tbody>
                         </table>
+                    </div>
+
+                    <!-- Add frame buttons (always visible) -->
+                    <div class="frame-add-actions" id="frameAddActions">
+                        <button class="btn-edit-add" id="btnEditAdd">
+                            ➕ Thêm khung
+                        </button>
+                        <button class="btn-edit-add btn-edit-add-text" id="btnEditAddText">
+                            🔤 Thêm text
+                        </button>
                     </div>
 
                     <!-- Frame Edit Panel (hidden until a frame is selected) -->
@@ -325,12 +343,79 @@
                                 <input type="number" id="editAngle" class="edit-input" step="0.5" min="-45" max="45">
                             </div>
                         </div>
+
+                        <!-- Text Configuration (only visible for text frames) -->
+                        <div class="text-config-section hidden" id="textConfigSection">
+                            <div class="text-config-header">
+                                <h5>🔤 Cấu hình text</h5>
+                            </div>
+                            <div class="text-config-body">
+                                <div class="text-content-group">
+                                    <label for="editTextContent">Nội dung</label>
+                                    <input type="text" id="editTextContent" class="edit-input" placeholder="Nhập text hiển thị...">
+                                </div>
+                                <div class="text-config-grid">
+                                    <div class="edit-input-group">
+                                        <label for="editFontFamily">Font</label>
+                                        <select id="editFontFamily" class="edit-input edit-select">
+                                            <option value="Arial">Arial</option>
+                                            <option value="Inter">Inter</option>
+                                            <option value="Roboto">Roboto</option>
+                                            <option value="Playlist Script">Playlist Script</option>
+                                            <option value="Times New Roman">Times New Roman</option>
+                                            <option value="Georgia">Georgia</option>
+                                            <option value="Courier New">Courier New</option>
+                                            <option value="Verdana">Verdana</option>
+                                            <option value="Tahoma">Tahoma</option>
+                                            <option value="Trebuchet MS">Trebuchet MS</option>
+                                            <option value="Segoe UI">Segoe UI</option>
+                                        </select>
+                                    </div>
+                                    <div class="edit-input-group">
+                                        <label for="editFontSize">Cỡ chữ</label>
+                                        <input type="number" id="editFontSize" class="edit-input" value="24" min="8" max="200" step="1">
+                                    </div>
+                                    <div class="edit-input-group">
+                                        <label for="editTextColor">Màu</label>
+                                        <div class="color-input-wrapper">
+                                            <input type="color" id="editTextColor" value="#000000" class="edit-color-input">
+                                            <span class="color-hex" id="colorHexDisplay">#000000</span>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="text-style-row">
+                                    <div class="text-style-group">
+                                        <label>Kiểu chữ</label>
+                                        <div class="text-style-buttons">
+                                            <button type="button" class="btn-text-style" id="btnBold" title="Bold">
+                                                <strong>B</strong>
+                                            </button>
+                                            <button type="button" class="btn-text-style" id="btnItalic" title="Italic">
+                                                <em>I</em>
+                                            </button>
+                                        </div>
+                                    </div>
+                                    <div class="text-style-group">
+                                        <label>Căn ngang</label>
+                                        <div class="text-style-buttons">
+                                            <button type="button" class="btn-text-style active" id="btnAlignLeft" data-align="left" title="Căn trái">
+                                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 10H3M21 6H3M21 14H3M17 18H3"/></svg>
+                                            </button>
+                                            <button type="button" class="btn-text-style" id="btnAlignCenter" data-align="center" title="Căn giữa">
+                                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 10H6M21 6H3M21 14H3M18 18H6"/></svg>
+                                            </button>
+                                            <button type="button" class="btn-text-style" id="btnAlignRight" data-align="right" title="Căn phải">
+                                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 10H7M21 6H3M21 14H3M21 18H7"/></svg>
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
                         <div class="edit-panel-actions">
                             <button class="btn-edit-delete" id="btnEditDelete">
                                 🗑️ Xóa khung
-                            </button>
-                            <button class="btn-edit-add" id="btnEditAdd">
-                                ➕ Thêm khung
                             </button>
                         </div>
                     </div>
@@ -371,6 +456,33 @@
         <footer class="app-footer">
             <p>Frame Detector &copy; 2026 — Powered by Canvas Image Processing</p>
         </footer>
+    </div>
+
+    <!-- Import Config Modal -->
+    <div class="modal-overlay hidden" id="importConfigModal">
+        <div class="modal-content glass-card">
+            <div class="modal-header">
+                <h3>📋 Dán Config JSON</h3>
+                <button class="btn-modal-close" id="btnCloseImportModal">&times;</button>
+            </div>
+            <div class="modal-body">
+                <textarea id="importConfigTextarea" class="import-textarea" rows="12"
+                    placeholder='Dán config JSON vào đây, ví dụ:
+{
+  "configs": {
+    "placeholders": [
+      { "x1": 0, "y1": 0, "w1": 1080, "h1": 1920, "angle": 0 },
+      { "x1": 164, "y1": 319, "w1": 754, "h1": 1143, "angle": -3.5 }
+    ]
+  }
+}'></textarea>
+                <div class="import-hint">Hỗ trợ cả format có "name" và không có "name"</div>
+            </div>
+            <div class="modal-actions">
+                <button class="btn-modal-cancel" id="btnCancelImport">Hủy</button>
+                <button class="btn-modal-apply" id="btnApplyImport">Áp dụng Config</button>
+            </div>
+        </div>
     </div>
 
     <script src="detector.js"></script>

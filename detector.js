@@ -76,6 +76,13 @@ class FrameDetector {
                 interiorClean = this._erode(interiorClean, width, height, 3);
                 interiorClean = this._fillHoles(interiorClean, width, height);
                 
+                // Create a clean mask for PCA angle computation:
+                // Dilate back by exactly erodeRadius (no extra margin) to closely
+                // match the original shape. This avoids morphological distortion
+                // that skews PCA angle estimates.
+                let rawForPCA = this._dilate(transEroded, width, height, erodeRadius);
+                rawForPCA = this._fillHoles(rawForPCA, width, height);
+                
                 // === Pass 2: Background bounding box ===
                 // Find border-connected transparent pixels on the ORIGINAL mask (pre-erode)
                 // and compute a single merged bounding box for them
@@ -109,6 +116,7 @@ class FrameDetector {
                 
                 strategies.push({
                     binary: interiorClean,
+                    rawForPCA: rawForPCA,
                     count: totalCount,
                     mode: 'transparent',
                     priority: true,
@@ -158,6 +166,7 @@ class FrameDetector {
             effectiveMode = strategies[0].mode;
             transparencyBgBox = strategies[0].bgBox || null;
             var morphExpansion = strategies[0].morphExpansion || 0;
+            var rawForPCA = strategies[0].rawForPCA || null;
         } else if (effectiveMode === 'edge') {
             binary = this._edgeBasedDetection(blurred, width, height);
         } else if (effectiveMode === 'dark') {
@@ -213,10 +222,11 @@ class FrameDetector {
         }
 
         // For transparency mode: compute rotated bounding boxes for interior frames
+        // Use rawForPCA mask (no morph expansion) for accurate PCA angle computation
         if (effectiveMode === 'transparent') {
-            const shrink = morphExpansion || 0;
+            const pcaMask = rawForPCA || binary;
             boxes = boxes.map(box => {
-                const rotated = this._computeRotatedRect(binary, width, height, box, shrink);
+                const rotated = this._computeRotatedRect(pcaMask, width, height, box, 0);
                 return rotated ? { ...box, rotatedRect: rotated } : box;
             });
         }
@@ -312,8 +322,8 @@ class FrameDetector {
         while (angle > Math.PI / 4) angle -= Math.PI / 2;
         while (angle < -Math.PI / 4) angle += Math.PI / 2;
 
-        // Skip rotation for very small tilt angles (< ~3.4°) — likely noise
-        if (Math.abs(angle) < 0.06) return null;
+        // Skip rotation for very small tilt angles (< ~1.7°) — likely noise
+        if (Math.abs(angle) < 0.03) return null;
 
         // Compute tight rotated bounding box
         const cosA = Math.cos(-angle);
